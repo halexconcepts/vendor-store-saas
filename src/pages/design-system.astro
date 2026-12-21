@@ -1,0 +1,122 @@
+
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Button from "../components/ui/Button";
+import Input from "../components/ui/Input";
+import Card from "../components/ui/Card";
+import Badge from "../components/ui/Badge";
+---
+
+<BaseLayout
+  title="Design System | Zụta Ngwa"
+  description="Zụta Ngwa component library preview."
+>
+  <main class="min-h-screen bg-background px-5 py-12 sm:px-10">
+    <div class="mx-auto max-w-5xl space-y-10">
+
+      <header class="space-y-3">
+        <p class="text-sm font-bold uppercase tracking-wider text-accent-600">
+          Zụta Ngwa / UI Library
+        </p>
+        <h1 class="text-3xl font-extrabold tracking-tight text-brand-950 sm:text-4xl">
+          Design System
+        </h1>
+        <p class="max-w-xl text-sm leading-6 text-muted">
+          A collection of reusable interface components powering the
+          Zụta Ngwa platform.
+        </p>
+      </header>
+
+      <section class="space-y-5">
+        <h2 class="text-lg font-bold text-brand-950">Buttons</h2>
+
+        <Card>
+          <div class="flex flex-wrap items-center gap-3">
+            <Button variant="primary">Primary button</Button>
+            <Button variant="secondary">Secondary button</Button>
+            <Button variant="outline">Outline button</Button>
+            <Button variant="danger">Delete</Button>
+          </div>
+        </Card>
+      </section>
+
+      <section class="space-y-5">
+        <h2 class="text-lg font-bold text-brand-950">Form inputs</h2>
+
+        <Card>
+          <div class="grid gap-5 sm:grid-cols-2">
+            <Input
+              label="Business name"
+              name="businessName"
+              placeholder="Enter your business name"
+            />
+
+            <Input
+              label="Email address"
+              name="email"
+              type="email"
+              placeholder="you@example.com"
+            />
+
+            <Input
+              label="Phone number"
+              name="phone"
+              placeholder="08012345678"
+              hint="Enter your Nigerian phone number."
+            />
+
+            <Input
+              label="Product price"
+              name="price"
+              placeholder="₦25,000"
+              error="This is a preview of an error message."
+            />
+          </div>
+        </Card>
+      </section>
+
+      <section class="space-y-5">
+        <h2 class="text-lg font-bold text-brand-950">Status badges</h2>
+
+        <Card>
+          <div class="flex flex-wrap gap-3">
+            <Badge variant="success">Paid</Badge>
+            <Badge variant="warning">Pending</Badge>
+            <Badge variant="danger">Cancelled</Badge>
+            <Badge variant="neutral">Draft</Badge>
+            <Badge variant="accent">New order</Badge>
+          </div>
+        </Card>
+      </section>
+
+      <section class="space-y-5">
+        <h2 class="text-lg font-bold text-brand-950">Cards</h2>
+
+        <div class="grid gap-5 sm:grid-cols-3">
+          <Card padding="sm">
+            <p class="text-sm text-muted">Total products</p>
+            <p class="mt-3 text-3xl font-extrabold text-brand-950">128</p>
+            <p class="mt-2 text-xs text-success">Products in your store</p>
+          </Card>
+
+          <Card padding="md">
+            <p class="text-sm text-muted">Total orders</p>
+            <p class="mt-3 text-3xl font-extrabold text-brand-950">56</p>
+            <p class="mt-2 text-xs text-muted">Orders received</p>
+          </Card>
+
+          <Card padding="lg">
+            <p class="text-sm text-muted">Total revenue</p>
+            <p class="mt-3 text-3xl font-extrabold text-brand-950">₦450k</p>
+            <p class="mt-2 text-xs text-success">Illustrative revenue</p>
+          </Card>
+        </div>
+      </section>
+
+      <footer class="border-t border-border pt-6 text-xs text-muted">
+        Zụta Ngwa UI Library · Version 1.0
+      </footer>
+
+    </div>
+  </main>
+</BaseLayout>

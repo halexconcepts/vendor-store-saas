@@ -2,28 +2,46 @@
 @import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap');
 @import "tailwindcss";
 
+/* ========================================
+   ZỤTA NGWA DESIGN TOKENS
+======================================== */
+
 @theme {
+  /* Typography */
   --font-sans: "Manrope", sans-serif;
 
+  /* Brand colours */
   --color-brand-950: #111827;
   --color-brand-900: #1F2937;
   --color-brand-800: #374151;
 
+  /* Accent */
   --color-accent-500: #D97706;
   --color-accent-600: #B45309;
 
-  --color-surface: #FFFFFF;
+  /* Backgrounds */
   --color-background: #F8FAFC;
+  --color-surface: #FFFFFF;
 
+  /* Status colours */
   --color-success: #16A34A;
   --color-danger: #DC2626;
+  --color-warning: #F59E0B;
+
+  /* Neutral colours */
   --color-muted: #64748B;
+  --color-border: #E5E7EB;
 }
+
+/* ========================================
+   GLOBAL STYLES
+======================================== */
 
 :root {
   font-family: "Manrope", sans-serif;
   color: #111827;
   background: #F8FAFC;
+
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -42,6 +60,7 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  font-family: "Manrope", sans-serif;
 }
 
 button,
