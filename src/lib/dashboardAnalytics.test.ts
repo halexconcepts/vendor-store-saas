@@ -37,7 +37,11 @@ function analyticsClient(options: {
         },
         then(resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) {
           let result: unknown = { data: [], error: null, count: 0 };
-          if (table === "products") result = { data: null, error: null, count: 2 };
+          if (table === "products") {
+            const isRlsVisible = !options.assignedStorefrontId
+              || query.filters.storefront_id === options.assignedStorefrontId;
+            result = { data: null, error: null, count: isRlsVisible ? 2 : 0 };
+          }
           if (table === "orders") {
             result = {
               data: [{
@@ -94,7 +98,7 @@ test("owner analytics scope product and paid/unpaid Order queries to the selecte
     query.filters.vendor_id === "vendor-a" && query.filters.storefront_id === "store-a2"));
 });
 
-test("assigned staff can view Order analytics only for an assigned Storefront", async () => {
+test("same-Vendor staff can view analytics only for an assigned Storefront", async () => {
   const allowed = analyticsClient({
     userId: "staff-a",
     orderPermission: true,
@@ -122,6 +126,9 @@ test("assigned staff can view Order analytics only for an assigned Storefront", 
     range,
   });
   assert.equal(deniedResult.canViewOrders, false);
+  assert.equal(deniedResult.productCount, 0);
+  assert.deepEqual(deniedResult.placedOrders, []);
+  assert.deepEqual(deniedResult.paidOrders, []);
   assert.equal(denied.queries.some((query) => query.table === "orders"), false);
   assert.ok(denied.queries.some((query) => query.table === "storefront_members"
     && query.filters.storefront_id === "store-a2"));

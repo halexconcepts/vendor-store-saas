@@ -10,6 +10,11 @@ $$;
 create function zuta_0030_test.slug(p_key text) returns text language sql stable as $$
   select v from zuta_0030_test.slugs where k = p_key
 $$;
+create function zuta_0030_test.remember(p_key text, p_value uuid) returns void
+language sql security definer set search_path = '' as $$
+  insert into zuta_0030_test.ids(k, v) values(p_key, p_value)
+  on conflict(k) do update set v = excluded.v
+$$;
 create function zuta_0030_test.assert(p_ok boolean, p_label text) returns void language plpgsql as $$
 begin
   if p_ok then
@@ -35,8 +40,16 @@ $$;
 grant usage on schema zuta_0030_test to anon, authenticated, service_role;
 grant select on zuta_0030_test.ids, zuta_0030_test.slugs to anon, authenticated, service_role;
 grant execute on function zuta_0030_test.id(text), zuta_0030_test.slug(text),
+  zuta_0030_test.remember(text, uuid),
   zuta_0030_test.assert(boolean, text), zuta_0030_test.expect_error(text, text)
   to anon, authenticated, service_role;
+
+select zuta_0030_test.assert(
+  exists(select 1 from pg_indexes where schemaname = 'public'
+    and indexname = 'storefronts_vendor_id_key'),
+  'production one-non-deleted-Storefront-per-Vendor index remains installed'
+);
+drop index public.storefronts_vendor_id_key;
 
 select zuta_0030_test.assert(
   exists(
@@ -94,13 +107,18 @@ declare
   v_vendor_a uuid := gen_random_uuid();
   v_vendor_b uuid := gen_random_uuid();
   v_sf_a uuid := gen_random_uuid();
+  v_sf_a2 uuid := gen_random_uuid();
   v_sf_archived uuid := gen_random_uuid();
   v_sf_b uuid := gen_random_uuid();
+  v_product_a2 uuid := gen_random_uuid();
+  v_variant_a2 uuid := gen_random_uuid();
   v_m_a uuid := gen_random_uuid();
+  v_m_a2 uuid := gen_random_uuid();
   v_m_archived uuid := gen_random_uuid();
   v_m_b uuid := gen_random_uuid();
   v_suffix text := substr(gen_random_uuid()::text, 1, 8);
   v_slug_a text := 'm30-a-' || v_suffix;
+  v_slug_a2 text := 'm30-a2-' || v_suffix;
   v_slug_archived text := 'm30-arch-' || v_suffix;
   v_slug_b text := 'm30-b-' || v_suffix;
 begin
@@ -121,6 +139,7 @@ begin
 
   insert into public.storefronts(id, vendor_id, slug, display_name, tagline, status, deleted_at) values
     (v_sf_a, v_vendor_a, v_slug_a, '0030 Main Storefront', 'Main tagline', 'published', null),
+    (v_sf_a2, v_vendor_a, v_slug_a2, '0030 Second Storefront', 'Second tagline', 'published', null),
     (v_sf_archived, v_vendor_a, v_slug_archived, '0030 Archived Storefront', 'Archived tagline', 'disabled', now()),
     (v_sf_b, v_vendor_b, v_slug_b, '0030 Other Storefront', 'Other tagline', 'published', null);
   insert into public.storefront_members(vendor_id, storefront_id, user_id, status) values
@@ -130,8 +149,24 @@ begin
   insert into public.storefront_settings(vendor_id, storefront_id, delivery_enabled, pickup_enabled,
     flat_delivery_fee_kobo, free_delivery_threshold_kobo, reservation_expiry_minutes) values
     (v_vendor_a, v_sf_a, false, true, 0, null, 60),
+    (v_vendor_a, v_sf_a2, true, true, 4200, 120000, 25),
     (v_vendor_a, v_sf_archived, true, false, 9999, 50000, 45),
     (v_vendor_b, v_sf_b, false, true, 100, null, 60);
+  insert into public.vendor_settings(vendor_id, delivery_enabled, pickup_enabled,
+    flat_delivery_fee_kobo, free_delivery_threshold_kobo, reservation_expiry_minutes) values
+    (v_vendor_a, true, true, 1500, null, 60),
+    (v_vendor_b, true, true, 700, null, 60);
+
+  insert into public.products(id, vendor_id, storefront_id, name, slug, product_type, status, visibility)
+  values(v_product_a2, v_vendor_a, v_sf_a2, 'Second Storefront Analytics Product',
+    'm30-a2-product-' || v_suffix, 'simple', 'published', 'public');
+  insert into public.product_variants(id, vendor_id, storefront_id, product_id, name, sku,
+    price_kobo, is_default, variant_key, is_active)
+  values(v_variant_a2, v_vendor_a, v_sf_a2, v_product_a2, 'Default', 'M30-A2-' || v_suffix,
+    4200, true, '__default__', true);
+  update public.inventory_items
+  set quantity_on_hand = 4, quantity_reserved = 0
+  where vendor_id = v_vendor_a and storefront_id = v_sf_a2 and variant_id = v_variant_a2;
 
   insert into public.vendor_payment_methods(id, vendor_id, storefront_id, method_type, label, instructions,
     public_config, is_active, allow_unpaid_fulfillment) values
@@ -140,14 +175,53 @@ begin
       '{"bank_name":"Archive Bank","account_name":"Archived Account","account_number":"0987654321"}'::jsonb, true, false),
     (v_m_b, v_vendor_b, v_sf_b, 'bank_transfer', 'Other Bank', 'Other instructions',
       '{"bank_name":"Other Bank","account_name":"Other Account","account_number":"1112223334"}'::jsonb, true, false);
+  insert into public.vendor_payment_methods(id, vendor_id, storefront_id, method_type, label, instructions,
+    public_config, is_active, allow_unpaid_fulfillment)
+  values(v_m_a2, v_vendor_a, v_sf_a2, 'bank_transfer', 'Second Bank', 'Second Storefront instructions',
+    '{"bank_name":"Second Bank","account_name":"Second Account","account_number":"2223334445"}'::jsonb, true, false);
 
   insert into zuta_0030_test.ids(k, v) values
     ('owner_a', v_owner_a), ('owner_b', v_owner_b), ('manager_a', v_manager_a), ('limited_a', v_limited_a),
     ('vendor_a', v_vendor_a), ('vendor_b', v_vendor_b),
-    ('sf_a', v_sf_a), ('sf_archived', v_sf_archived), ('sf_b', v_sf_b),
-    ('m_a', v_m_a), ('m_archived', v_m_archived), ('m_b', v_m_b);
+    ('sf_a', v_sf_a), ('sf_a2', v_sf_a2), ('sf_archived', v_sf_archived), ('sf_b', v_sf_b),
+    ('product_a2', v_product_a2), ('variant_a2', v_variant_a2),
+    ('m_a', v_m_a), ('m_a2', v_m_a2), ('m_archived', v_m_archived), ('m_b', v_m_b);
   insert into zuta_0030_test.slugs(k, v) values
-    ('sf_a', v_slug_a), ('sf_archived', v_slug_archived), ('sf_b', v_slug_b);
+    ('sf_a', v_slug_a), ('sf_a2', v_slug_a2), ('sf_archived', v_slug_archived), ('sf_b', v_slug_b);
+  perform zuta_0030_test.assert(
+    (select count(*) = 2 from public.storefronts
+      where vendor_id = v_vendor_a and status = 'published' and deleted_at is null),
+    'rollback fixture models two published Storefronts for one Vendor'
+  );
+end
+$$;
+
+set role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select set_config('request.jwt.claim.sub', '', true);
+do $$
+declare
+  v_sf uuid := zuta_0030_test.id('sf_a2');
+  v_result jsonb;
+begin
+  v_result := public.create_public_storefront_order(
+    v_sf,
+    '{"name":"Second Storefront Analytics Buyer","phone":"08030003088"}'::jsonb,
+    '{"method":"pickup"}'::jsonb,
+    zuta_0030_test.id('m_a2'),
+    jsonb_build_array(jsonb_build_object(
+      'product_id', zuta_0030_test.id('product_a2'),
+      'variant_id', zuta_0030_test.id('variant_a2'),
+      'quantity', 1
+    )),
+    'm30-same-vendor-' || gen_random_uuid()::text
+  );
+  perform zuta_0030_test.remember('order_a2', (v_result ->> 'order_id')::uuid);
+  perform zuta_0030_test.assert(
+    exists(select 1 from public.orders where id = (v_result ->> 'order_id')::uuid
+      and vendor_id = zuta_0030_test.id('vendor_a') and storefront_id = v_sf),
+    'second same-Vendor Storefront has an Order row for analytics isolation checks'
+  );
 end
 $$;
 
@@ -159,6 +233,8 @@ declare
   v_vendor_a uuid := zuta_0030_test.id('vendor_a');
   v_vendor_b uuid := zuta_0030_test.id('vendor_b');
   v_sf_a uuid := zuta_0030_test.id('sf_a');
+  v_sf_a2 uuid := zuta_0030_test.id('sf_a2');
+  v_order_a2 uuid := zuta_0030_test.id('order_a2');
   v_sf_archived uuid := zuta_0030_test.id('sf_archived');
   v_sf_b uuid := zuta_0030_test.id('sf_b');
   v_m_archived uuid := zuta_0030_test.id('m_archived');
@@ -166,6 +242,12 @@ declare
   v_result jsonb;
   v_saved_method jsonb;
 begin
+  perform zuta_0030_test.assert(
+    exists(select 1 from public.storefront_settings
+      where vendor_id = v_vendor_a and storefront_id = v_sf_a2)
+    and exists(select 1 from public.orders where id = v_order_a2 and storefront_id = v_sf_a2),
+    'Vendor owner retains access to both active Storefront settings and analytics source data'
+  );
   v_result := public.update_storefront_settings(v_vendor_a, v_sf_a,
     '{"delivery_enabled":true,"pickup_enabled":true,"flat_delivery_fee_kobo":2500,"free_delivery_threshold_kobo":100000}'::jsonb);
   perform zuta_0030_test.assert(
@@ -269,6 +351,7 @@ do $$
 declare
   v_vendor uuid := zuta_0030_test.id('vendor_a');
   v_sf uuid := zuta_0030_test.id('sf_a');
+  v_sf_other uuid := zuta_0030_test.id('sf_a2');
   v_result jsonb;
 begin
   v_result := public.update_storefront_settings(v_vendor, v_sf, '{"flat_delivery_fee_kobo":3000}'::jsonb);
@@ -283,6 +366,20 @@ begin
     v_result ->> 'storefront_id' = v_sf::text and v_result ->> 'label' = 'Pay at pickup',
     'assigned manager with payment-method permission configures a Storefront payment method'
   );
+  perform zuta_0030_test.assert(
+    exists(select 1 from public.storefront_settings
+      where vendor_id = v_vendor and storefront_id = v_sf)
+    and not exists(select 1 from public.storefront_settings
+      where vendor_id = v_vendor and storefront_id = v_sf_other)
+    and not exists(select 1 from public.storefronts where id = v_sf_other),
+    'assigned manager reads only the assigned Storefront private settings and identity'
+  );
+  perform zuta_0030_test.expect_error('assigned manager cannot update another Storefront settings', format(
+    'select public.update_storefront_settings(%L,%L,%L::jsonb)',
+    v_vendor, v_sf_other, '{"flat_delivery_fee_kobo":1}'));
+  perform zuta_0030_test.expect_error('assigned manager cannot update another Storefront branding or contact settings', format(
+    'select public.update_storefront_details(%L,%L,%L::jsonb)',
+    v_vendor, v_sf_other, '{"contact_phone":"+2348000000000"}'));
 end
 $$;
 
@@ -291,7 +388,30 @@ do $$
 declare
   v_vendor uuid := zuta_0030_test.id('vendor_a');
   v_sf uuid := zuta_0030_test.id('sf_a');
+  v_sf_other uuid := zuta_0030_test.id('sf_a2');
+  v_order_other uuid := zuta_0030_test.id('order_a2');
 begin
+  perform zuta_0030_test.assert(
+    exists(select 1 from public.storefront_settings
+      where vendor_id = v_vendor and storefront_id = v_sf)
+    and not exists(select 1 from public.storefront_settings
+      where vendor_id = v_vendor and storefront_id = v_sf_other),
+    'Storefront settings RLS hides the other active same-Vendor Storefront from staff'
+  );
+  perform zuta_0030_test.assert(
+    not exists(select 1 from public.storefront_members
+      where vendor_id = v_vendor and storefront_id = v_sf_other)
+    and not exists(select 1 from public.orders where id = v_order_other and storefront_id = v_sf_other)
+    and not exists(select 1 from public.products
+      where id = zuta_0030_test.id('product_a2') and storefront_id = v_sf_other),
+    'staff cannot read another active Storefront assignment, products, or analytics source Orders'
+  );
+  perform zuta_0030_test.assert(
+    exists(select 1 from public.vendor_settings where vendor_id = v_vendor)
+    and exists(select 1 from public.customers
+      where vendor_id = v_vendor and phone = '08030003088'),
+    'Vendor-wide settings and customer data remain visible to authorized Vendor staff'
+  );
   perform zuta_0030_test.expect_error('member without storefront permission cannot update Storefront settings', format(
     'select public.update_storefront_settings(%L,%L,%L::jsonb)', v_vendor, v_sf, '{"delivery_enabled":false}'));
   perform zuta_0030_test.expect_error('member without payment-method permission cannot add a payment method', format(
@@ -379,6 +499,15 @@ select zuta_0030_test.assert(
     and free_delivery_threshold_kobo is null from public.storefront_settings
     where vendor_id = zuta_0030_test.id('vendor_b') and storefront_id = zuta_0030_test.id('sf_b')),
   'final Storefront settings match each exact Storefront mutation scope without cross-Storefront side effects'
+);
+select zuta_0030_test.assert(
+  (select delivery_enabled and pickup_enabled and flat_delivery_fee_kobo = 4200
+    and free_delivery_threshold_kobo = 120000 and reservation_expiry_minutes = 25
+    from public.storefront_settings
+    where vendor_id = zuta_0030_test.id('vendor_a') and storefront_id = zuta_0030_test.id('sf_a2'))
+  and (select contact_phone is null and brand_primary_color is null and seo_title is null
+    from public.storefronts where id = zuta_0030_test.id('sf_a2')),
+  'denied same-Vendor settings and branding mutations preserve the unassigned Storefront values'
 );
 rollback;
 \echo 'RESULT: Migration 0030 Storefront settings, branding, payment-method isolation, and public exposure regression tests passed; transaction rolled back.'
