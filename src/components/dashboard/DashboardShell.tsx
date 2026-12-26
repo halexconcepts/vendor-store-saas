@@ -12,6 +12,7 @@ import {
   Menu,
   Package,
   Settings,
+  ShieldCheck,
   ShoppingCart,
   Store,
   Users,
@@ -41,6 +42,7 @@ type NavItem = {
   icon: LucideIcon;
   page?: DashboardPage;
   href?: string;
+  adminOnly?: boolean;
 };
 
 const NAV_ITEMS: NavItem[] = [
@@ -51,6 +53,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Customers", icon: Users },
   { label: "Storefront", icon: Store, page: "storefront", href: "/storefront" },
   { label: "Settings", icon: Settings },
+  { label: "Plan administration", icon: ShieldCheck, href: "/admin/subscriptions", adminOnly: true },
 ];
 
 const ACTIVE_VENDOR_KEY = "zuta_active_vendor";
@@ -212,17 +215,19 @@ function NavList({
   activePage,
   onSelect,
   collapsed = false,
+  isPlatformAdmin = false,
 }: {
   activePage: DashboardPage;
   onSelect?: () => void;
   collapsed?: boolean;
+  isPlatformAdmin?: boolean;
 }) {
   return (
     <nav className="space-y-1" aria-label="Dashboard">
-      {NAV_ITEMS.map((item) => {
+      {NAV_ITEMS.filter((item) => !item.adminOnly || isPlatformAdmin).map((item) => {
         const Icon = item.icon;
 
-        if (item.page && item.href) {
+        if (item.href) {
           const isActive = item.page === activePage;
 
           if (isActive) {
@@ -281,6 +286,7 @@ export default function DashboardShell({
 }: DashboardShellProps) {
   const [ready, setReady] = useState(false);
   const [userEmail, setUserEmail] = useState("");
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [vendors, setVendors] = useState<DashboardVendor[]>([]);
   const [selectedVendorId, setSelectedVendorId] = useState("");
   const [selectedStorefrontId, setSelectedStorefrontId] = useState("");
@@ -335,6 +341,7 @@ export default function DashboardShell({
         }
 
         setUserEmail(sessionData.session.user.email ?? "");
+        setIsPlatformAdmin(sessionData.session.user.app_metadata?.platform_role === "super_admin");
         userId = sessionData.session.user.id;
       } catch {
         if (!cancelled) {
@@ -703,7 +710,7 @@ export default function DashboardShell({
 
         <div className={`flex-1 overflow-x-hidden overflow-y-auto pb-4 pt-3 ${sidebarCollapsed ? "px-2" : "px-3"}`}>
           {!sidebarCollapsed && <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">Workspace</p>}
-          <NavList activePage={page} collapsed={sidebarCollapsed} />
+          <NavList activePage={page} collapsed={sidebarCollapsed} isPlatformAdmin={isPlatformAdmin} />
         </div>
 
         <div
@@ -768,6 +775,7 @@ export default function DashboardShell({
               <NavList
                 activePage={page}
                 onSelect={() => setDrawerOpen(false)}
+                isPlatformAdmin={isPlatformAdmin}
               />
             </div>
 

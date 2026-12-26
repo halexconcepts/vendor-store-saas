@@ -1,0 +1,26 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import SuperAdminConsole from "../../components/admin/SuperAdminConsole";
+import { createSupabaseServerClient } from "../../lib/supabase/server";
+import { isTrustedSuperAdmin } from "../../lib/platformAdmin";
+
+export const prerender = false;
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("Referrer-Policy", "same-origin");
+Astro.response.headers.set("X-Content-Type-Options", "nosniff");
+
+const responseHeaders = new Headers();
+const supabase = createSupabaseServerClient({
+  request: Astro.request,
+  cookies: Astro.cookies,
+  responseHeaders,
+});
+const { data } = await supabase.auth.getUser();
+if (!data.user) return Astro.redirect("/login");
+if (!isTrustedSuperAdmin(data.user)) return new Response("Not found", { status: 404 });
+for (const [key, value] of responseHeaders) Astro.response.headers.set(key, value);
+---
+
+<BaseLayout title="Plan and Entitlement Control Centre | Zá»¥ta" description="Platform subscription and entitlement administration.">
+  <SuperAdminConsole client:load />
+</BaseLayout>
