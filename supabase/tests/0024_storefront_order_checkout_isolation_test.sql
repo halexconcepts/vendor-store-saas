@@ -954,4 +954,153 @@ begin
 end
 $$;
 
+-- Exercise same-Vendor Storefront isolation with two simultaneously active
+-- Storefronts. The production uniqueness index is removed only inside this
+-- rollback-only regression transaction and is restored by the final ROLLBACK.
+select zuta_0024_test.assert(
+  exists(select 1 from pg_indexes where schemaname = 'public'
+    and indexname = 'storefronts_vendor_id_key'),
+  'production one-non-deleted-Storefront-per-Vendor index remains installed'
+);
+drop index public.storefronts_vendor_id_key;
+
+do $$
+declare
+  v_vendor uuid := zuta_0024_test.id('vendor');
+  v_s2 uuid := zuta_0024_test.id('s2');
+  v_product uuid := gen_random_uuid();
+  v_variant uuid := gen_random_uuid();
+  v_suffix text := substr(gen_random_uuid()::text, 1, 8);
+begin
+  update public.storefronts
+  set status = 'published', deleted_at = null, published_at = now()
+  where id = v_s2 and vendor_id = v_vendor;
+  insert into public.products(id, vendor_id, storefront_id, name, slug, product_type, status, visibility)
+  values(v_product, v_vendor, v_s2, 'Second Storefront Product', 'm24-second-' || v_suffix,
+    'simple', 'published', 'public');
+  insert into public.product_variants(id, vendor_id, storefront_id, product_id, name, sku,
+    price_kobo, is_default, variant_key, is_active)
+  values(v_variant, v_vendor, v_s2, v_product, 'Default', 'M24-SECOND-' || v_suffix,
+    3200, true, '__default__', true);
+  update public.inventory_items
+  set quantity_on_hand = 5, quantity_reserved = 0
+  where vendor_id = v_vendor and storefront_id = v_s2 and variant_id = v_variant;
+  insert into zuta_0024_test.ids(k, v) values
+    ('same_vendor_product', v_product), ('same_vendor_variant', v_variant);
+  perform zuta_0024_test.assert(
+    (select count(*) = 2 from public.storefronts
+      where vendor_id = v_vendor and deleted_at is null and status = 'published'),
+    'rollback fixture models two concurrently published Storefronts for one Vendor'
+  );
+end
+$$;
+
+set role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select set_config('request.jwt.claim.sub', '', true);
+do $$
+declare
+  v_s2 uuid := zuta_0024_test.id('s2');
+  v_variant uuid := zuta_0024_test.id('same_vendor_variant');
+  v_mother uuid := zuta_0024_test.id('mother');
+  v_result jsonb;
+  v_order uuid;
+begin
+  v_result := public.create_public_storefront_order(
+    v_s2,
+    '{"name":"Second Storefront Buyer","phone":"08030002488"}'::jsonb,
+    '{"method":"pickup"}'::jsonb,
+    v_mother,
+    jsonb_build_array(jsonb_build_object(
+      'product_id', zuta_0024_test.id('same_vendor_product'),
+      'variant_id', v_variant,
+      'quantity', 1
+    )),
+    'm24-same-vendor-' || gen_random_uuid()::text
+  );
+  v_order := (v_result ->> 'order_id')::uuid;
+  perform zuta_0024_test.remember('same_vendor_order', v_order);
+  perform zuta_0024_test.assert(
+    exists(select 1 from public.orders where id = v_order and storefront_id = v_s2)
+    and exists(select 1 from public.order_items where order_id = v_order and storefront_id = v_s2)
+    and exists(select 1 from public.order_payments where order_id = v_order and storefront_id = v_s2)
+    and exists(select 1 from public.order_status_history where order_id = v_order and storefront_id = v_s2)
+    and exists(select 1 from public.invoices where order_id = v_order and storefront_id = v_s2),
+    'second Storefront checkout creates only Storefront-owned Order, status history, and financial records'
+  );
+end
+$$;
+
+set role authenticated;
+select set_config('request.jwt.claims', jsonb_build_object(
+  'sub', zuta_0024_test.id('owner'), 'role', 'authenticated')::text, true);
+do $$
+declare
+  v_s2 uuid := zuta_0024_test.id('s2');
+  v_order uuid := zuta_0024_test.id('same_vendor_order');
+  v_result jsonb;
+begin
+  v_result := public.confirm_order_payment(v_s2, v_order, 'M24-SAME-SF', 'Rollback-only confirmation');
+  perform zuta_0024_test.assert(v_result ->> 'payment_status' = 'paid',
+    'second Storefront payment confirmation succeeds');
+  perform zuta_0024_test.assert(
+    exists(select 1 from public.order_payment_events where order_id = v_order and storefront_id = v_s2),
+    'second Storefront payment history belongs to that Storefront');
+  perform zuta_0024_test.assert(
+    exists(select 1 from public.receipts where order_id = v_order and storefront_id = v_s2),
+    'second Storefront receipt belongs to that Storefront');
+end
+$$;
+
+select set_config('request.jwt.claims', jsonb_build_object(
+  'sub', zuta_0024_test.id('limited'), 'role', 'authenticated')::text, true);
+do $$
+declare
+  v_vendor uuid := zuta_0024_test.id('vendor');
+  v_s1 uuid := zuta_0024_test.id('s1');
+  v_s2 uuid := zuta_0024_test.id('s2');
+  v_product uuid := zuta_0024_test.id('same_vendor_product');
+  v_variant uuid := zuta_0024_test.id('same_vendor_variant');
+  v_order uuid := zuta_0024_test.id('same_vendor_order');
+  v_customer_id uuid;
+begin
+  perform zuta_0024_test.assert(
+    exists(select 1 from public.products where id = zuta_0024_test.id('p1') and storefront_id = v_s1)
+    and not exists(select 1 from public.products where id = v_product),
+    'catalogue RLS exposes the assigned Storefront product and hides same-Vendor Storefront products'
+  );
+  perform zuta_0024_test.assert(
+    exists(select 1 from public.inventory_items where variant_id = zuta_0024_test.id('v1') and storefront_id = v_s1)
+    and not exists(select 1 from public.inventory_items where variant_id = v_variant)
+    and not exists(select 1 from public.inventory_movements where storefront_id = v_s2),
+    'inventory item and movement RLS hide another same-Vendor Storefront'
+  );
+  perform zuta_0024_test.assert(
+    exists(select 1 from public.orders where storefront_id = v_s1)
+    and not exists(select 1 from public.orders where id = v_order),
+    'Order RLS exposes assigned Storefront Orders and hides the second Storefront Order'
+  );
+  perform zuta_0024_test.assert(
+    not exists(select 1 from public.order_items where order_id = v_order)
+    and not exists(select 1 from public.order_status_history where order_id = v_order)
+    and not exists(select 1 from public.order_payments where order_id = v_order)
+    and not exists(select 1 from public.order_payment_events where order_id = v_order)
+    and not exists(select 1 from public.invoices where order_id = v_order)
+    and not exists(select 1 from public.receipts where order_id = v_order)
+    and not exists(select 1 from public.vendor_payment_methods where id = zuta_0024_test.id('mother')),
+    'Order children, payment history, invoices, receipts, and payment methods stay Storefront-isolated'
+  );
+  select id into v_customer_id from public.customers
+  where vendor_id = v_vendor and phone = '08030002488';
+  perform zuta_0024_test.assert(
+    v_customer_id is not null
+    and exists(select 1 from public.customers where id = v_customer_id and vendor_id = v_vendor),
+    'same-Vendor customer remains visible according to the approved Vendor-wide customer model'
+  );
+  perform zuta_0024_test.expect_error('Storefront-scoped Order RPC rejects the unassigned same-Vendor Storefront', format(
+    'select public.cancel_order(%L,%L,''Cross-Storefront access attempt'')', v_s2, v_order
+  ));
+end
+$$;
+
 rollback;
