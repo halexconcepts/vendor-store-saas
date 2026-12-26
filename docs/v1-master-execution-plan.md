@@ -1,0 +1,294 @@
+# Zụta V1 Master Execution Plan
+
+This is the complete V1 scope and dependency-aware execution plan. Statuses are based on the current repository, migrations, tests, and local environment verified on 2026-12-26. Historical notes in `PROGRESS.md` are evidence, not substitutes for current inspection. Do not remove or downgrade a requirement without an explicit product decision.
+
+**V1 target:** January 1, 2027.  
+**Status meanings:** **Completed**, **Partially completed**, **Pending**, **Blocked**.  
+**Post-launch:** Affiliate/referral programme only; it is not a V1 launch blocker.
+
+## Current milestone handoff
+
+- **Last completed milestone:** Phase 2 Stage 3 — Storefront settings, payment/delivery/branding configuration, and dashboard Storefront context isolation (Migration 0030). Stage 3 builds on Migrations 0024–0029 for Storefront-specific Orders/checkout and curated public projections. Migration 0030 was already present and applied when this continuation began; it was not duplicated or reapplied.
+- **Current/next implementation milestone:** Stage 3 is complete. The next task is the gated multi-active-Storefront readiness review, including independent analytics and remaining cross-Storefront acceptance. Keep the one-active-Storefront-per-Vendor invariant until that review passes. Actual Bank Transfer payment-proof upload/download remains blocked on private R2/Worker configuration.
+- **Rollout invariant:** Migration 0030 completes Storefront settings and dashboard context work but does not enable simultaneous active Storefronts. Keep one active Storefront per Vendor until independent Storefront analytics and remaining multi-Storefront cross-domain checks pass.
+- **Verified Order result:** Local audit found 4 orders, 4 order items, 16 status-history rows, 4 payment attempts, 1 payment event, 4 invoices, 1 receipt, and 1 vendor payment method, with zero null Storefront IDs in all eight tables. `orders.order_status` is `NOT NULL` with CHECK values `pending`, `processing`, `on_hold`, `completed`, `cancelled`; `orders.payment_status` is `NOT NULL` with CHECK values `unpaid`, `pending_confirmation`, `paid`. Observing local data: order statuses `pending`/`cancelled`/`completed`; payment statuses `unpaid`/`paid`. Migration 0024 removed the legacy `fulfillment_status` after validated migration; 0025–0027 fixed the access/financial guards and public Order projection.
+- **Existing verification:** Local migration history reports 0001–0030 applied at `127.0.0.1:54322`; the migration-list command also reports remote entries through 0030. No remote migration was applied or changed during Stage 3. All 15 SQL suites passed in rollback-only transactions: **759 assertions passed, 0 failed**, including the 41-assertion 0030 suite. Application tests: **39 passed, 0 failed**. Production build passed with 10 prerendered routes; `git diff --check` passed with line-ending warnings. No standalone TypeScript check is available; no type-check script exists and neither `typescript` nor `@astrojs/check` is installed.
+
+### Approved Order/checkout status and remaining deferred requirements
+
+These items remain part of the agreed V1 scope:
+
+- The simplified five-state Order lifecycle (`pending`, `processing`, `on_hold`, `completed`, `cancelled`), payment/Order independence, audited history rows, and Storefront-scoped Order/payment/document RPCs are implemented and verified by Migration 0024 and application updates. Broader history/filter UX completion remains tracked under the Orders capability.
+- Mandatory bank-transfer receipt upload with private secure storage, server-side validation, authorized access, and WhatsApp sequencing remains deferred/blocked on private R2/Worker configuration; orders must not be marked paid automatically from an uploaded receipt.
+- Complete customer Thank You page content/download/WhatsApp submission flow with refresh-safe idempotency remains deferred.
+
+## A. Business management
+
+| Requirement | Status | Evidence or remaining work |
+|---|---|---|
+| Vendor registration and authentication | **Completed** | Astro/React auth forms, Supabase auth, onboarding RPC, and integration tests exist. |
+| One owned Vendor per account | **Completed** | Migration 0016 enforces unique ownership and owner-row locking. Users may still join other Vendors. |
+| Vendor team membership and permissions | **Partially completed** | Vendor memberships, Storefront assignments, permission checks, and SQL tests exist. Invitations, full member administration, and polished management workflow remain. |
+| Business settings | **Partially completed** | Vendor profile/settings and Storefront settings exist. Complete the user-facing business settings and separate any per-Storefront operational configuration before enabling multiple active Storefronts. |
+| Vendor-wide customer records and management | **Partially completed** | Customer records are integrated with Orders. A dedicated customer management experience, search/segments/insights, and complete customer workflows remain. |
+| Products, categories, tags, and attributes | **Completed** | Catalogue CRUD and Storefront-level ownership/isolation are implemented through Migration 0020; regression suite exists. |
+| Product variations/options and availability | **Completed** | Variants/options, secure product queries, and public availability are implemented. |
+| Product images and metadata | **Blocked** | Storefront-owned metadata exists; upload/storage requires configured Cloudflare R2, signed uploads, validation, and safe lifecycle handling. |
+| Inventory, settings, alerts, and movement history | **Completed** | Storefront-isolated inventory reads, settings, transactional RPCs, movement history, alerts, and order-linked stock effects are implemented and SQL/application tested. The one-active-Storefront rollout gate remains for other domains. |
+| Orders and Order lifecycle | **Partially completed** | Manual/WhatsApp-assisted Orders, Storefront-scoped Order/payment RPCs, five-state lifecycle, snapshots, and historical relationships exist and pass SQL/app tests. Remaining V1 work includes R2 payment-proof upload/Thank You flow and multiple-Storefront rollout gates. |
+| Invoices and receipts | **Completed** | Secure token-hash access, snapshot records, issuance, and SQL lifecycle coverage exist. Preserve them through archive/delete and future Storefront isolation. |
+
+## B. Multi-Storefront architecture
+
+| Requirement | Status | Evidence or remaining work |
+|---|---|---|
+| Multiple Storefronts under one Vendor | **Partially completed** | Replacement lifecycle and entitlement creation exist, but the partial unique index intentionally allows only one active Storefront. Do not remove it yet. |
+| Storefront-specific catalogue | **Completed** | Migration 0020 and public/dashboard query updates isolate all 11 catalogue tables. |
+| Storefront-specific inventory | **Completed** | Migrations 0013/0014/0022 established required Storefront ownership, composite FKs, RLS/access guards, explicit-Storefront RPCs, Storefront-scoped app reads/actions, and Order stock effects; 0023 corrected the forward access trigger. |
+| Storefront-specific Orders and checkout | **Completed** | Migration 0024 makes Storefront ownership mandatory for Orders, items, status history, payment attempts/events, payment methods, invoices, and receipts; all Order/checkout/payment RPCs and app paths require exact Storefront identity, and public checkout uses service-role-only `/api/orders/checkout`. Simultaneous multi-Storefront activation remains gated on milestone 5 (settings/switching). |
+| Storefront-specific payment and delivery settings | **Completed** | Payment methods are Storefront-owned and scoped; Migration 0030 adds exact-Storefront delivery/pickup/fee updates. Curated public projection and Stage 3 cross-scope SQL coverage pass. Simultaneous activation remains gated. |
+| Storefront-specific branding and public URLs | **Partially completed** | Storefront theme/colours/social/SEO metadata, unique public slugs, WhatsApp override, content/policies, and public `/s/[slug]` are configured and projected. Logo upload and safe asset lifecycle remain blocked on R2 configuration. |
+| Draft, Published, Disabled, Deleted lifecycle | **Partially completed** | Draft/Published/Disabled, platform Vendor suspension, hybrid permanent deletion/archive, replacement creation, and slug rules exist. R2 cleanup remains absent; verify all multiple-Storefront selectors and lifecycle interactions. |
+| Dashboard Storefront switching | **Partially completed** | The dashboard selector persists and switches the accessible Vendor/Storefront context, and downstream managers validate exact Vendor/Storefront IDs. One active Storefront per Vendor remains enforced, so selecting between simultaneous Storefronts of one Vendor is still gated. |
+| Subscription-based Storefront limits | **Partially completed** | Migration 0021 provides the platform default of one and preserves explicit plan/Vendor overrides including zero. Paid plans, higher limits, and admin configuration are not configured. |
+| Independent Storefront analytics | **Partially completed** | Current analytics use Storefront ID for existing metrics, but the single active Storefront gate limits real multi-Storefront validation. Complete per-Storefront date, sales, inventory, and privacy checks. |
+
+## C. Public Storefront and shopping
+
+| Requirement | Status | Evidence or remaining work |
+|---|---|---|
+| Mobile-first public Storefront | **Partially completed** | `/s/[slug]` and responsive UI exist; finish accessibility/responsive acceptance across shopping flows. |
+| Product catalogue and detail pages | **Partially completed** | Public published-catalogue projection now excludes digital products server-side and includes boolean availability through Migration 0029; complete detail/SEO and the full shopping UX. |
+| Search, filtering, and sorting | **Partially completed** | Basic browsing/search/filter support exists; verify full sort options, Storefront scope, empty/error states, and mobile UX. |
+| Variations and stock availability | **Partially completed** | Variant choices, Storefront-scoped boolean availability, and catalogue `in_stock`/`purchasable` projection are implemented and SQL-tested; continue public multi-Storefront shopping/checkout boundary verification. |
+| Shopping cart | **Partially completed** | Cart and secure checkout preparation exist; verify persistence/expiry, cart validation, and Storefront identity isolation. |
+| Checkout, customer details, and delivery information | **Partially completed** | Secure Order creation, Vendor/Storefront settings, delivery/pickup, and fee snapshots exist, with exact Storefront isolation verified in Migration 0024. Public UI now honors Storefront delivery/pickup flags and displays configured fee behavior through Migration 0029. Complete the customer-facing Thank You/download/WhatsApp flow and full multi-Storefront rollout verification. |
+| Cash on Delivery | **Completed** | COD label/default instructions and COD Order lifecycle are implemented and tested. Continue to preserve COD-specific behavior through isolation changes. |
+| Bank transfer | **Completed** | Structured bank configuration and customer-facing checkout display are implemented and tested. |
+| Vendor-configured customer payment instructions | **Completed** | Method labels/instructions and public safe projection exist; preserve private configuration boundaries. |
+| Order confirmation and customer tracking | **Partially completed** | Order/document links and secure customer access exist; a complete customer Order tracking experience remains to be verified/finished. |
+| WhatsApp contact and ordering | **Partially completed** | Vendor/Storefront WhatsApp contact and manual WhatsApp-assisted Orders exist; complete customer-facing ordering/communication workflow. |
+| SEO and social sharing metadata | **Pending** | Add Storefront/product metadata and previews with safe user-content handling. |
+
+## D. AI Shopping Assistant
+
+**Overall status: Pending.** No AI assistant/provider integration is present in the current app.
+
+| Requirement | Status | Acceptance direction |
+|---|---|---|
+| Conversational assistant embedded in each Storefront | **Pending** | Mobile-first, context-aware chat with accessible fallback and clear handoff. |
+| Understand needs, preferences, and budgets | **Pending** | Ask relevant questions; do not infer unsupported facts. |
+| Recommend and compare actual products | **Pending** | Use only products in the currently selected Storefront catalogue and explain comparisons from stored fields. |
+| Check real price, stock, and variations | **Pending** | Query authoritative server/database functions at response/action time; never invent availability or price. |
+| Recommend complementary products and bundles | **Pending** | Restrict recommendations to real Storefront products and configured bundle rules. |
+| Add to cart and guide checkout | **Pending** | Invoke secure application logic that revalidates Storefront, product, variant, price, stock, and cart state. |
+| WhatsApp Vendor handoff | **Pending** | Use Storefront WhatsApp override or Vendor default and preserve conversation context safely. |
+| Provider, credentials, usage, and cost controls | **Pending** | Prefer economical Cloudflare Workers AI initially where practical; server-side requests only; provider replaceable; measure usage/cost and enforce limits. |
+
+## E. Sales growth and marketing
+
+**Overall status: Pending.** No campaigns/discount-code/abandoned-cart marketing feature set is present in the repository.
+
+| Requirement | Status | Acceptance direction |
+|---|---|---|
+| Shareable product collections | **Pending** | Storefront-owned, public-safe collections and share links. |
+| Promotional campaigns and discount codes | **Pending** | Server-validated eligibility, limits, dates, and Order snapshots; no client-trusted discounts. |
+| Bundles and upselling | **Pending** | Use real products, current availability, and explicit pricing rules. |
+| Lost-sales and abandoned-cart follow-up | **Pending** | Consent-aware, rate-limited, auditable messaging with privacy and opt-out handling. |
+| Purchase insights, repeat customers, bestseller reports | **Pending** | Vendor-wide customers with Storefront-attributed Orders and clearly defined metrics. |
+| Marketing performance reports | **Pending** | Define attribution and privacy before implementation. |
+
+## F. Marketing integrations
+
+**Overall status: Pending.** No Pixel, Conversions API, GA4/GTM, TikTok, Google Ads, or UTM integration is present in the current source.
+
+| Requirement | Status | Acceptance direction |
+|---|---|---|
+| Meta Pixel and Conversions API | **Pending** | Consent-aware browser/server events with deduplication and no secrets in browser code. |
+| GA4 and Google Tag Manager | **Pending** | Storefront-scoped event schema and Vendor configuration. |
+| TikTok Pixel and Events API | **Pending** | Consent-aware event delivery and idempotency. |
+| Google Ads conversion tracking | **Pending** | Validate conversions from trusted server Order/payment state. |
+| UTM attribution | **Pending** | Store attribution snapshots safely with Orders and preserve provenance. |
+| Ecommerce and WhatsApp conversion events | **Pending** | Define event names, source of truth, consent, and dedupe. |
+| SEO/social sharing and privacy/consent | **Pending** | Storefront-specific metadata and configurable consent before third-party tracking. |
+
+## G. Dashboard and analytics
+
+**Overall status: Partially completed.** Dashboard and date-range Storefront analytics exist; broad V1 metrics and team activity are incomplete.
+
+| Requirement | Status | Remaining work |
+|---|---|---|
+| Business overview | **Partially completed** | Replace remaining placeholders and complete real business metrics. |
+| Sales/revenue and Order reports | **Partially completed** | Existing Order analytics; define refunds/reversals and attribution before revenue reports. |
+| Product performance | **Partially completed** | Existing Order-derived product totals; complete ranges/comparison/export. |
+| Inventory reports and low-stock alerts | **Partially completed** | Storefront-scoped overview and low-stock alerts are wired into the dashboard; broader reporting and alert workflows remain. |
+| Customer insights | **Pending** | Needs customer management and privacy-safe segment definitions. |
+| Storefront-specific analytics | **Partially completed** | Existing selected-Storefront analytics; validate across multiple active Storefronts after isolation. |
+| Date filters | **Partially completed** | Existing ranges/custom dates; verify timezone and boundary semantics. |
+| Team activity | **Pending** | Requires auditable activity feed and permission-safe display. |
+
+## H. Subscriptions and billing
+
+**Overall status: Partially completed backend; Vendor billing product and operational policy pending.** Migration 0015 supplies configurable tables and secure payment processing; Migration 0021 supplies the default Storefront entitlement. No commercial plan/price is seeded.
+
+| Requirement | Status | Remaining work |
+|---|---|---|
+| Configurable plans and monthly/annual billing | **Partially completed** | Plan/price schema and payment APIs exist; no configured commercial plans or UI. Schema also supports quarterly intervals; keep this explicit until offerings are approved. |
+| Storefront, product, team, and storage limits | **Partially completed** | Generic entitlement records and Storefront capacity guard exist. Configure additional limits only after approved product policy and enforce each server-side. |
+| Feature entitlements | **Partially completed** | Resolver, global controls, and Vendor overrides exist; public/admin configuration and enforcement coverage remain. |
+| Vendor-specific overrides and complimentary access | **Partially completed** | Tables/grant types exist; secure Super Admin workflows and audit UX remain. |
+| Discounts and extensions | **Pending** | Requires approved policy and audit semantics. |
+| Upgrades, downgrades, and renewals | **Partially completed** | Payment/webhook backend exists; product flows, proration, renewals, and policy need completion. |
+| Failed-payment handling and grace periods | **Pending** | Define approved grace/suspension rules before implementing. |
+| Subscription history | **Partially completed** | History table/RPC events exist; complete Vendor/admin UI and operational auditing. |
+| Preserve Vendor data on expiry | **Partially completed** | No data deletion should occur; define access/read-only/suspension behavior and verify all paths. |
+
+## I. Paystack integration
+
+**Overall status: Partially completed subscription-payment backend; admin configuration and operational secrets pending.** Paystack is not for customer Orders.
+
+| Requirement | Status | Remaining work |
+|---|---|---|
+| Subscription payment initialization | **Partially completed** | Server route exists and requires configured secret. |
+| Webhook signature and transaction verification | **Partially completed** | Verification/replay-protected backend exists; complete operational setup and broader failure tests. |
+| Idempotency and subscription renewals | **Partially completed** | Payment idempotency and event dedupe exist; complete automated renewal/failed renewal policies. |
+| Secure server-side secret storage | **Partially completed** | Code reads server-only Worker bindings; real production configuration is absent. Never expose or request secret values. |
+| Super Admin gateway settings | **Pending** | Build permissioned, audited, masked configuration and rotation workflows. |
+| Public key and test/live mode configuration | **Pending** | Separate public configuration from secret key; enforce environment boundaries. |
+| Webhook configuration and connection verification | **Pending** | Implement safe setup/status checks without revealing secrets. |
+| Masked credentials and secure rotation | **Pending** | Add server-only validation, rotation, and audit events. |
+
+## J. Super Admin control centre
+
+**Overall status: Pending.** No Super Admin application area is present in current routes/components.
+
+| Requirement | Status | Acceptance direction |
+|---|---|---|
+| Vendor and Storefront management | **Pending** | Platform role, tenant-safe search, suspend/restore controls, and auditable actions. |
+| Subscription, plan, pricing, and entitlement management | **Pending** | Server-only configuration; preserve Vendor overrides and effective entitlement precedence. |
+| Global feature controls and Vendor overrides | **Pending** | Audited, time-bounded, explainable policy changes. |
+| Payment management and MRR/revenue analytics | **Pending** | Platform subscription records only; define metrics and keep customer Order payments separate. |
+| Announcements and support | **Pending** | Permissioned delivery and auditable support access. |
+| Audit logs and global settings | **Pending** | Immutable/append-only where appropriate, actor/time/reason. |
+| Payment gateway configuration | **Pending** | Masked secrets, test/live boundaries, secure rotation, connection checks. |
+
+## K. Security, infrastructure, and launch
+
+| Requirement | Status | Evidence or remaining work |
+|---|---|---|
+| Supabase authentication | **Completed** | Auth forms, server/browser clients, and auth-aware routes exist. |
+| PostgreSQL tenant isolation, RLS, composite FKs | **Partially completed** | Broad RLS/FK coverage and SQL regression suites exist. Continue per-table audit for every remaining V1 domain and Storefront milestone. |
+| Server-side permissions | **Partially completed** | Secure RPCs cover core paths; verify each future endpoint/RPC and avoid legacy Vendor-only scope inference before multi-Storefront rollout. |
+| Cloudflare Workers production deployment | **Pending** | Adapter/build exists; production configuration/deployment not completed. |
+| Cloudflare R2 image storage and safe cleanup | **Blocked** | Binding/upload config absent. Preserve keys; no object deletion. Require signed validation and a transactional outbox/worker before cleanup. |
+| Cloudflare Turnstile | **Pending** | No integration/configuration present. |
+| Secure APIs and webhook verification | **Partially completed** | Subscription and Order APIs exist; continue endpoint, rate-limit, auth, replay, and tenant tests. |
+| Mobile responsiveness and error handling | **Partially completed** | Foundation and feature UI states exist; run full device/accessibility acceptance. |
+| Monitoring and production backups | **Pending** | Configure monitoring, alerting, backup/restore and incident procedures. |
+| Full integration/security testing | **Partially completed** | SQL suites through 0024 plus forward-fix coverage and focused app tests exist. Remaining V1/multi-Storefront/security scenarios are tracked in milestones. |
+| Brand identity and favicon | **Blocked** | Official brand mark approval is pending; this is a launch dependency, not a feature dependency. |
+| Production configuration and launch verification | **Pending** | Require explicit production authorization and real operator-provided configuration. |
+
+## Dependency-aware implementation milestones
+
+| Order | Milestone | Current status | Depends on / completion gate |
+|---:|---|---|---|
+| 1 | Storefront catalogue isolation — Migration 0020 | **Completed** | Existing catalogue mapping, RLS, composite ownership, public projection, and tests verified. |
+| 2 | Platform default Storefront entitlement — Migration 0021 | **Completed** | Local resolver fallback, onboarding/replacement capacity checks, explicit-zero behavior, and regression tests verified. |
+| 3 | Storefront inventory isolation — Migrations 0022 and 0023 | **Completed** | Explicit Storefront owners/RPCs, app scoping, order-stock integration, SQL suite (37 assertions), app tests, build, and forward guard fix verified. |
+| 4 | Storefront-specific Order/checkout isolation and five-state Order lifecycle — Migrations 0024–0027 | **Completed** | Storefront ownership required on all Order/payment/document tables; Storefront-scoped RPCs/checkout; five-state lifecycle; public Order projection fixes; SQL suite (90 assertions), app tests, build, and diff check verified. Simultaneous activation still gated by milestone 5. |
+| 5 | Storefront settings, payment/delivery, branding, and switching isolation | **Completed (Migration 0030)** | Exact-Storefront settings RPC, delivery/pickup/fees, branding/theme/social/SEO editing and public presentation, Storefront-scoped payment methods, dashboard context selection, and 41 Stage 3 SQL assertions are verified. The one-active-Storefront-per-Vendor limit remains in force. |
+| 6 | Enable multiple simultaneously active Storefronts | **Pending, gated** | Only after milestones 3–5 and all concurrency, RLS, API, UI, and financial-history suites pass. Then separately review the unique active-store constraint and higher entitlement policy. |
+| 7 | Customer management, WhatsApp workflows, and public-shopping completion | **Partially completed** | Vendor-wide customer model and Storefront identity; no cross-Storefront attribution leaks. |
+| 8 | AI Shopping Assistant | **Pending** | Storefront selection, secure cart/checkout, catalogue/availability source-of-truth APIs, provider/cost policy. |
+| 9 | Sales growth, marketing, and integrations | **Pending** | Customer/Order flows, consent/privacy policy, attribution event schema, server-verified conversions. |
+| 10 | Subscription Vendor UI, plans, and approved operational billing policy | **Partially completed** | Billing backend exists; commercial approval and safe UI/configuration needed. |
+| 11 | Super Admin and gateway administration | **Pending** | Platform role model, audit trail, subscription configuration, secrets-management design. |
+| 12 | Production security, operations, and launch | **Pending** | R2/Turnstile/configuration, monitoring, backups, full verification, brand mark, and explicit production authorization. |
+
+Milestones 7–11 may be developed in parallel only when their data/authorization dependencies are met. Preserve the order of isolation milestones 3–6.
+
+## Implemented milestone technical specification: Storefront inventory isolation (Migrations 0022 and 0023)
+
+> **Implementation status:** Implemented locally by Migration 0022 and forward Migration 0023. Retained as the scope and acceptance record; live schema now has required Storefront columns, explicit Storefront RPCs, and the corrected access trigger.
+
+**Objective:** Make inventory reads, settings, movements, write RPCs, product-variant triggers, and dashboard/UI selection explicitly scoped to an authorized Storefront. Preserve current inventory balances and ledger history. Do not enable multiple active Storefronts.
+
+### Verified current schema and data
+
+- `public.inventory_items` currently stores `id`, `vendor_id`, nullable `storefront_id`, `variant_id`, tracking flag, on-hand/reserved quantities, low-stock threshold, and timestamps. Existing constraints include global variant identity/uniqueness plus Vendor/Storefront/variant relationships.
+- `public.inventory_movements` stores `vendor_id`, nullable `storefront_id`, `variant_id`, optional `order_id`/`order_item_id`, movement type, quantity deltas and after-values, idempotency key, reason/note, actor, metadata, and timestamp. Movement types include opening stock, restock, manual adjustment, reservation/release, sale deduction, cancellation restore, and return restore.
+- Migration 0013 added both Storefront columns, inherited mapping from variant → product for inventory roots and preserved movement links. It validates mappings and adds composite Storefront FKs. Migration 0014 added Storefront-access SELECT RLS and a trigger/helper that still resolves omitted Storefront IDs through a Vendor's Storefront; this legacy inference is unsafe once multiple active Storefronts exist.
+- Current local data: 53 inventory items, 29 movements, 0 null Storefront IDs, 0 item/variant Storefront mismatches, and 0 movement/item/variant Storefront mismatches. M0022 must recheck these values immediately before migration and abort if unexpected rows appear; do not guess or rewrite ownership.
+- `src/lib/inventoryOperations.ts` accepts an optional Storefront ID for inventory overview but `InventoryManager.tsx` currently calls it with Vendor ID only. Movement history queries by Vendor and optional variant, not Storefront. Stock/settings/bulk RPC client inputs contain variant IDs but no selected Storefront ID.
+- M0007 RPCs are `adjust_inventory`, `update_inventory_settings`, and `bulk_adjust_inventory`; they lock/update inventory by variant and check Vendor `inventory:manage`. M0007 also has `create_inventory_item_for_variant`, an identity-change trigger, and `get_storefront_variant_availability`. M0014's general Storefront trigger checks Storefront assignment on writes, while read policies use `has_storefront_access`.
+- `InventoryManager`, `StockAdjustmentModal`, `InventorySettingsModal`, and `InventoryHistoryModal` are the principal UI paths. `DashboardAnalytics` receives a Storefront ID; verify its inventory data originates from the currently selected Storefront rather than relying on RLS alone.
+
+### Database migration requirements
+
+1. Begin a transaction. Check Migration 0022 is the next unused number in both files and local history.
+2. Recheck total/null/mismatched inventory rows and inspect archived Storefront relationships. Existing rows must retain IDs, quantities, reserved quantities, tracking settings, thresholds, movement IDs, deltas, reasons, idempotency keys, and Order/item references.
+3. Reuse the existing `storefront_id`, composite unique targets, and M0013 FKs. Do not add duplicate ownership columns/FKs. If safe mapping remains valid, make `inventory_items.storefront_id` and `inventory_movements.storefront_id` `NOT NULL`; fail before this if any null or ambiguous data is found.
+4. Ensure inventory identity guards include Storefront identity and cannot reassign an inventory item across Storefronts. Preserve valid historical movements for archived Storefronts; archive must not delete or remap ledger history.
+5. Replace `create_inventory_item_for_variant` so new inventory inherits the exact `storefront_id` from `NEW` variant/product and inserts that explicit value. It must not infer an arbitrary Storefront from Vendor ID. Check same Vendor/Storefront ownership before insertion.
+6. Update `adjust_inventory`, `update_inventory_settings`, and `bulk_adjust_inventory` (or use a compatible overload after examining clients) to bind every item to an authorized selected Storefront and require `has_storefront_permission(vendor_id, storefront_id, 'inventory:manage')`. Derive/validate Vendor and Storefront from trusted database rows; reject cross-Storefront variant IDs and malformed/mixed bulk payloads. Keep SECURITY DEFINER fixed search paths and minimum grants.
+7. Keep direct client inventory writes unavailable. Preserve SELECT RLS through Storefront assignment. Add/update write triggers as needed so SECURITY DEFINER paths cannot bypass access. Do not broaden Vendor membership into implicit access to every Storefront.
+8. Keep public availability as booleans only. Resolve the variant's exact Storefront and matching inventory row; never expose on-hand, reserved, threshold, or movement details publicly.
+9. Preserve Order stock procedures and lock order. Order creation/reservation/deduction/release/restore must derive inventory Storefront from the Order/Order item/variant chain, retain idempotency, and remain transactional. Do not alter Order/financial history in this migration except a proven required function correction.
+10. Consider Vendor defaults versus per-Storefront settings: `storefront_settings.default_low_stock_threshold` is already Storefront-specific and seeded from Vendor settings. Inventory UI reads `vendor_settings.default_low_stock_threshold`; switch to the selected Storefront setting where appropriate while preserving Vendor defaults for onboarding/new Storefront initialization. Do not silently overwrite existing thresholds.
+11. Add indexes only when justified by scoped query plans; retain appropriate idempotency uniqueness. Do not alter subscription or Storefront-capacity policy.
+
+### Application files and operations to inspect/update
+
+- `src/lib/inventoryOperations.ts`: require Storefront-scoped overview and movements; pass selected Storefront ID to stock adjustment, settings, and bulk RPCs; validate response scope.
+- `src/components/inventory/InventoryManager.tsx`: derive selected Storefront from the authenticated dashboard context, pass it through every load/action, reset state on selection changes, and prevent stale cross-Storefront modal data.
+- `src/components/inventory/StockAdjustmentModal.tsx`, `InventorySettingsModal.tsx`, `InventoryHistoryModal.tsx`: propagate selected Storefront identity, retain permissions and error handling, and display only that Storefront's records.
+- `src/components/dashboard/DashboardOverview.tsx` and `DashboardAnalytics.tsx`: verify selected Storefront stock/alerts and date analytics are scoped consistently.
+- `src/components/products/ProductForm.tsx`/`ProductsManager.tsx`: verify variant creation trigger and inventory defaults after Storefront ownership; do not duplicate inventory rows or data.
+- `src/components/orders/OrdersManager.tsx` and relevant Order creation/stock RPC migrations: verify selected Storefront Order stock flows and history selectors.
+- Add/adjust generated database types if available, focused unit/API tests, and SQL regression suite. Do not modify existing applied migrations.
+
+### Regression and acceptance criteria
+
+- Existing inventory item/movement IDs, counts, balances, settings, and valid Order links remain unchanged by the migration.
+- Product-variant creation inserts inventory in the exact owning Storefront; no ambiguous Vendor-only fallback remains.
+- Authorized Storefront member with `inventory:manage` can read inventory/history, update settings, adjust stock, and bulk-adjust only that Storefront.
+- An assigned member without `inventory:manage` cannot write. A Vendor member without assignment to the selected Storefront cannot read/write its inventory. Owner/admin behavior matches existing Storefront access helpers.
+- Cross-Storefront and cross-Vendor variant/item/movement/Order references are rejected by RPC and composite FK/trigger; forged client Vendor/Storefront IDs do not bypass permission checks.
+- Vendor A cannot inspect Vendor B inventory. Storefront A cannot see Storefront B stock or movement history even when both belong to the same Vendor and the user has access only to A.
+- Bulk requests reject foreign/mixed Storefront items atomically, enforce size/duplicate rules, and use stable lock ordering to avoid deadlocks.
+- Order reservation, sale deduction, cancellation release/restore, return restore, and duplicate/retry paths remain atomic and idempotent with Storefront-matched ledger entries.
+- Public availability reports only `in_stock`/`purchasable` for an exact published Storefront product variant and never exposes numeric inventory values.
+- Archived/deleted Storefront history remains preserved; no protected rows or Auth users are deleted. Capacity and the one-active-Storefront index remain unchanged.
+- Run all relevant existing SQL suites through 0022, the new M0022 SQL suite and any forward fix coverage, inventory application tests, TypeScript check if available, production build, and `git diff --check`. Report exact counts.
+
+### Migration safety and rollback considerations
+
+- Review complete SQL and test SQL before apply. Use local database only, transactional DDL/data checks, no reset, no remote target, and no deletion.
+- Migration should be forward-only. Rollback planning is limited to transaction rollback before commit/application. After apply, correct forward with a new migration; never edit/reapply an applied migration or use database reset.
+- Preflight null/mismatch/duplicate checks must stop with clear counts and preserve all records. If mapping is ambiguous, stop and report instead of defaulting to the first Storefront.
+- Preserve RLS, grants, fixed search paths, subscription billing separation, historical Order/financial data, and active-Storefront uniqueness.
+
+## Implemented milestone technical specification: Storefront Order/checkout isolation (Migrations 0024–0027)
+
+> **Implementation status:** Implemented locally by Migration 0024 and immutable forward Migrations 0025–0027. The one-active-Storefront limit remains enforced.
+
+**Objective:** Make every Order, checkout, payment attempt/event, payment method, invoice, and receipt require exact Storefront ownership; replace legacy fulfillment statuses with the approved five-state Order lifecycle; and keep payment state independent from Order status.
+
+### Verified Order schema and data
+
+- `orders.storefront_id`, `order_items.storefront_id`, `order_status_history.storefront_id`, `order_payments.storefront_id`, `order_payment_events.storefront_id`, `invoices.storefront_id`, `receipts.storefront_id`, and `vendor_payment_methods.storefront_id` are all `NOT NULL` with same-Vendor Storefront composite FKs. `customers` remains Vendor-wide.
+- Local data audit after apply: orders 4, order_items 4, order_status_history 16, order_payments 4, order_payment_events 1, invoices 4, receipts 1, vendor_payment_methods 1; zero null Storefront IDs; `orders.order_status` values observed `pending`, `cancelled`, `completed`; `orders.payment_status` values observed `unpaid`, `paid`.
+- `orders.order_status` constrains `pending`, `processing`, `on_hold`, `completed`, `cancelled`. `orders.payment_status` constrains `unpaid`, `pending_confirmation`, `paid`. `orders.payment_public_config_snapshot` stores the authoritative public payment configuration snapshot. Legacy `fulfillment_status` is removed.
+
+### Implemented lifecycle and security rules
+
+- New Orders must start `pending`; `complete` requires `processing`; `put_on_hold` requires a reason; `resume_processing` requires `on_hold`; cancellation is allowed only from `pending`, `processing`, or `on_hold` before dispatch and requires a reason. Terminal statuses are `completed` and `cancelled`.
+- Starting/resuming processing requires paid, COD-capable `allow_unpaid_fulfillment`, or an authorized `orders:fulfill_unpaid` override with reason. Status changes never change `payment_status`, `amount_paid_kobo`, or `paid_at`; payment confirmation never changes `order_status`.
+- Public checkout uses service-role-only `create_public_storefront_order` through `/api/orders/checkout`; browser clients must not call `create_vendor_order`. Public Order documents use the authoritative payment-method snapshot fields and constrain payment proof submission to unpaid orders, reaching at most `pending_confirmation` without marking paid.
+- Storefront access and Order financial-scope guards enforce active Storefront ownership, same-Storefront Order/payment relationships, and immutable ownership columns. `get_public_order`, `get_public_invoice`, and `get_public_receipt` are narrowly granted; payment-proof submission remains service-role-only.
+- Actual Bank Transfer proof upload/download remains blocked on private R2/Worker configuration; it requires a new unused forward migration after 0027.
+
+## Verification record
+
+Phase 2 Stage 3 (Migration 0030) is complete. All 15 SQL suites passed in rollback-only transactions (**759 assertions, 0 failed**); application tests passed (**39, 0 failed**). Production build passed with 10 prerendered routes and `git diff --check` passed with line-ending warnings. No standalone TypeScript check is available. Local migration history reports 0001–0030 applied; the migration-list command also reports remote entries through 0030, and no remote migration was changed during this task. Stage 3 changed only functions/grants/policies in the database, with no business-data rewrite. The one-active-Storefront-per-Vendor gate remains. Next after authorization: multi-active-Storefront readiness review, including analytics and remaining cross-Storefront acceptance; payment-proof upload and R2 cleanup remain blocked on private Worker/R2 configuration.

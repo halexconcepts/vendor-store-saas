@@ -1,0 +1,11 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import DashboardShell from "../components/dashboard/DashboardShell";
+---
+
+<BaseLayout
+  title="Products | Zụta"
+  description="Manage your vendor product catalogue on Zụta."
+>
+  <DashboardShell title="Products" page="products" client:load />
+</BaseLayout>

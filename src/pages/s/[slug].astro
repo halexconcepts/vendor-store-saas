@@ -1,0 +1,10 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import PublicStorefront from "../../components/orders/PublicStorefront";
+
+export const prerender = false;
+const slug = Astro.params.slug ?? "";
+---
+<BaseLayout title="Store | Zụta" description="Shop a Nigerian vendor storefront powered by Zụta.">
+  <PublicStorefront slug={slug} client:load />
+</BaseLayout>
