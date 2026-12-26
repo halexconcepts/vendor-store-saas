@@ -9,8 +9,8 @@ This is the complete V1 scope and dependency-aware execution plan. Statuses are 
 ## Current milestone handoff
 
 - **Last completed milestone:** Phase 2 Stage 3 — Storefront settings, payment/delivery/branding configuration, and dashboard Storefront context isolation (Migration 0030). Migration 0030 was already present and applied at continuation; it was not duplicated or reapplied.
-- **Current/next implementation milestone:** Milestone 6 — enable multiple simultaneously active Storefronts — remains gated. Same-Vendor RLS and broader API/UI request-race acceptance are complete. Eight rollback-only SQL suites passed; the five core same-Vendor isolation suites passed with 233 assertions. Nine application scripts passed with 50 tests, the production build passed with 10 prerendered routes, and `git diff --check` passed. No authorization gap was found; an Orders stale-response race was fixed. The approved higher-Storefront entitlement policy remains the final activation blocker. Private R2 payment-proof upload/download and cleanup configuration remain outstanding V1 requirements.
-- **Rollout invariant:** The production partial unique index remains installed. Do not enable simultaneous active Storefronts or remove the index before the higher-Storefront entitlement policy is approved and the final rollout review passes.
+- **Current/next implementation milestone:** Milestone 6 — enable multiple simultaneously active Storefronts — remains gated. Same-Vendor RLS and broader API/UI request-race acceptance are complete. Migrations 0031–0032 add configurable subscription plans/entitlements and server-side configured-feature/limit foundations, without seeding plans or prices. No approved higher-Storefront offering exists; the production partial unique index remains installed. Super Admin application/claim provisioning and private R2 proof upload/download/cleanup remain outstanding.
+- **Rollout invariant:** The partial unique index still permits only one non-deleted Storefront per Vendor. Do not enable simultaneous active Storefronts or remove the index until product approves an offering with a higher Storefront limit and the final rollout review passes.
 - **Verified Order result:** Local audit found 4 orders, 4 order items, 16 status-history rows, 4 payment attempts, 1 payment event, 4 invoices, 1 receipt, and 1 vendor payment method, with zero null Storefront IDs in all eight tables. `orders.order_status` is `NOT NULL` with CHECK values `pending`, `processing`, `on_hold`, `completed`, `cancelled`; `orders.payment_status` is `NOT NULL` with CHECK values `unpaid`, `pending_confirmation`, `paid`. Observing local data: order statuses `pending`/`cancelled`/`completed`; payment statuses `unpaid`/`paid`. Migration 0024 removed the legacy `fulfillment_status` after validated migration; 0025–0027 fixed the access/financial guards and public Order projection.
 - **Existing verification:** The 2026-12-26 settings/analytics checkpoint passed five same-Vendor SQL suites (**233 assertions**) and 47 app tests. The latest API/UI/concurrency checkpoint reran eight rollback-only SQL suites (including membership, Storefront lifecycle, catalogue, inventory, Order/checkout/payment, public projection, and settings/analytics suites) and all nine application scripts (**50 tests, 0 failed**). The production build passed with 10 prerendered routes; `git diff --check` passed with existing line-ending warnings. The SQL fixture transactions rolled back and `storefronts_vendor_id_key` was verified still installed. No migration was applied locally or remotely. No standalone TypeScript check is available; no type-check script exists and neither `typescript` nor `@astrojs/check` is installed.
 
@@ -133,10 +133,10 @@ These items remain part of the agreed V1 scope:
 
 | Requirement | Status | Remaining work |
 |---|---|---|
-| Configurable plans and monthly/annual billing | **Partially completed** | Plan/price schema and payment APIs exist; no configured commercial plans or UI. Schema also supports quarterly intervals; keep this explicit until offerings are approved. |
-| Storefront, product, team, and storage limits | **Partially completed** | Generic entitlement records and Storefront capacity guard exist. Configure additional limits only after approved product policy and enforce each server-side. |
-| Feature entitlements | **Partially completed** | Resolver, global controls, and Vendor overrides exist; public/admin configuration and enforcement coverage remain. |
-| Vendor-specific overrides and complimentary access | **Partially completed** | Tables/grant types exist; secure Super Admin workflows and audit UX remain. |
+| Configurable plans and monthly/annual billing | **Partially completed** | Migration 0031 adds audited Super Admin create/edit/activate/deactivate/archive RPCs and monthly/annual price configuration. No prices or plan tiers are seeded; existing quarterly rows remain preserved. Super Admin UI and approved commercial offerings remain pending. |
+| Storefront, product, team, and storage limits | **Partially completed** | Configured Storefront, product, team-member, and storage-byte limits resolve server-side; explicitly disabled catalogue/team/storage features are blocked at write boundaries (Migration 0032). Product/team triggers lock the Vendor row; storage has service-only reservation accounting. R2 Worker integration remains blocked on R2 configuration. The one-active-Storefront constraint remains installed. |
+| Feature entitlements | **Partially completed** | Migration 0031 adds audited plan/global/Vendor configuration paths and preserves plan → global → Vendor override precedence. Feature-specific UI and remaining feature enforcement/integration remain pending. |
+| Vendor-specific overrides and complimentary access | **Partially completed** | Super Admin RPCs grant/revoke time-bounded Vendor overrides and grant complimentary subscriptions; each writes actor-attributed audit/history. Super Admin UI and claim provisioning remain pending. |
 | Discounts and extensions | **Pending** | Requires approved policy and audit semantics. |
 | Upgrades, downgrades, and renewals | **Partially completed** | Payment/webhook backend exists; product flows, proration, renewals, and policy need completion. |
 | Failed-payment handling and grace periods | **Pending** | Define approved grace/suspension rules before implementing. |
@@ -160,13 +160,13 @@ These items remain part of the agreed V1 scope:
 
 ## J. Super Admin control centre
 
-**Overall status: Pending.** No Super Admin application area is present in current routes/components.
+**Overall status: Partially completed database foundation; application area pending.** Migration 0031 provides trusted-claim-gated, audited plan/entitlement RPCs and Super Admin-only RLS reads. No Super Admin application area or trusted claim provisioning UI is present.
 
 | Requirement | Status | Acceptance direction |
 |---|---|---|
 | Vendor and Storefront management | **Pending** | Platform role, tenant-safe search, suspend/restore controls, and auditable actions. |
-| Subscription, plan, pricing, and entitlement management | **Pending** | Server-only configuration; preserve Vendor overrides and effective entitlement precedence. |
-| Global feature controls and Vendor overrides | **Pending** | Audited, time-bounded, explainable policy changes. |
+| Subscription, plan, pricing, and entitlement management | **Partially completed** | Audited database RPCs exist; UI, role provisioning, and product-approved plans/prices remain. |
+| Global feature controls and Vendor overrides | **Partially completed** | Audited Super Admin RPCs exist; UI and final product rules remain. |
 | Payment management and MRR/revenue analytics | **Pending** | Platform subscription records only; define metrics and keep customer Order payments separate. |
 | Announcements and support | **Pending** | Permissioned delivery and auditable support access. |
 | Audit logs and global settings | **Pending** | Immutable/append-only where appropriate, actor/time/reason. |
@@ -203,7 +203,7 @@ These items remain part of the agreed V1 scope:
 | 8 | AI Shopping Assistant | **Pending** | Storefront selection, secure cart/checkout, catalogue/availability source-of-truth APIs, provider/cost policy. |
 | 9 | Sales growth, marketing, and integrations | **Pending** | Customer/Order flows, consent/privacy policy, attribution event schema, server-verified conversions. |
 | 10 | Subscription Vendor UI, plans, and approved operational billing policy | **Partially completed** | Billing backend exists; commercial approval and safe UI/configuration needed. |
-| 11 | Super Admin and gateway administration | **Pending** | Platform role model, audit trail, subscription configuration, secrets-management design. |
+| 11 | Super Admin and gateway administration | **Partially completed foundation** | Migration 0031 adds trusted app-metadata role checks, audit, and subscription configuration RPCs. The Super Admin UI/role provisioning and gateway secret-management design remain. |
 | 12 | Production security, operations, and launch | **Pending** | R2/Turnstile/configuration, monitoring, backups, full verification, brand mark, and explicit production authorization. |
 
 Milestones 7–11 may be developed in parallel only when their data/authorization dependencies are met. Preserve the order of isolation milestones 3–6.
@@ -291,4 +291,4 @@ Milestones 7–11 may be developed in parallel only when their data/authorizatio
 
 ## Verification record
 
-Phase 2 Stage 3 (Migration 0030) and the Milestone 6 API/UI request-race prerequisite are complete. Eight rollback-only SQL suites and nine application scripts (**50 tests, 0 failed**) passed; the five core same-Vendor isolation suites passed with **233 assertions**. Production build passed with 10 prerendered routes and `git diff --check` passed with line-ending warnings. No standalone TypeScript check is available. No migration was applied locally or remotely, all SQL fixtures rolled back, and the one-active partial unique index remains installed. Milestone 6 stays gated on an approved higher-Storefront entitlement policy and final rollout review. R2 proof upload/view/download and cleanup remain outstanding V1 requirements pending private Worker/R2 configuration.
+Phase 2 Stage 3 (Migration 0030), the Milestone 6 API/UI request-race prerequisite, and the configurable subscription entitlement database foundation (Migrations 0031–0032) are complete. Thirteen relevant rollback-only SQL suites passed, including **26 PASS assertion notices** in the 0031 suite and **4** in the 0032 feature-enforcement suite. Nine application scripts passed (**50 tests, 0 failed**). Production build passed with 10 prerendered routes and `git diff --check` passed with line-ending warnings. No standalone TypeScript check is available. Migrations 0031–0032 are applied only to the local database; no plan or price is seeded, all 23 pre-existing legacy Vendor subscription rows remain, and the one-active-Storefront partial unique index remains installed. Milestone 6 stays gated because no higher-Storefront offering/entitlement policy is approved. Super Admin UI and trusted claim provisioning, plus R2 proof upload/view/download and cleanup, remain outstanding.
