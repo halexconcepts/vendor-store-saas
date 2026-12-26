@@ -8,6 +8,7 @@ import Select from "../ui/Select";
 import { createSupabaseBrowserClient } from "../../lib/supabase/client";
 import { formatNairaFromKobo } from "../../lib/catalog";
 import { bankTransferDetails, defaultPaymentMethodLabel, nextPaymentMethodLabel, validateBankTransferDetails, type PaymentMethodType } from "../../lib/paymentMethods";
+import { isCurrentStorefrontRequest, type StorefrontRequestScope } from "../../lib/storefrontRequestScope";
 import type { DashboardVendor } from "../dashboard/DashboardOverview";
 
 type OrderLine = { id: string; product_name_snapshot: string; variant_name_snapshot: string | null; sku_snapshot: string; quantity: number; line_total_kobo: number; inventory_state: string };
@@ -51,9 +52,15 @@ export default function OrdersManager({ vendors, selectedVendorId, onSelectVendo
   const [accountName, setAccountName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const idempotencyKey = useRef<string | null>(null);
+  const requestVersion = useRef(0);
+  const currentScope = useRef<StorefrontRequestScope>({ vendorId: selectedVendorId, storefrontId: selectedStorefrontId });
+  currentScope.current = { vendorId: selectedVendorId, storefrontId: selectedStorefrontId };
 
   const loadData = useCallback(async () => {
     if (!selectedVendorId || !selectedStorefrontId) return;
+    const requestScope = { vendorId: selectedVendorId, storefrontId: selectedStorefrontId };
+    const version = ++requestVersion.current;
+    const isCurrent = () => isCurrentStorefrontRequest(requestScope, currentScope.current, version, requestVersion.current);
     setLoading(true); setError("");
     const db = createSupabaseBrowserClient();
     try {
@@ -66,12 +73,13 @@ export default function OrdersManager({ vendors, selectedVendorId, onSelectVendo
       if (orderResult.error) throw orderResult.error;
       if (methodResult.error) throw methodResult.error;
       if (productResult.error) throw productResult.error;
+      if (!isCurrent()) return;
       setOrders((orderResult.data ?? []) as unknown as OrderRow[]);
       setMethods((methodResult.data ?? []) as unknown as Method[]);
       setProducts((productResult.data ?? []) as unknown as Product[]);
       setPaymentMethodId((current) => current || methodResult.data?.find((method) => method.is_active)?.id || "");
-    } catch (caught) { setError(messageOf(caught)); }
-    finally { setLoading(false); }
+    } catch (caught) { if (isCurrent()) setError(messageOf(caught)); }
+    finally { if (isCurrent()) setLoading(false); }
   }, [selectedVendorId, selectedStorefrontId]);
 
   useEffect(() => { void loadData(); }, [loadData]);

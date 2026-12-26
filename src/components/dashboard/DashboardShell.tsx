@@ -661,6 +661,7 @@ export default function DashboardShell({
   const contextVendors = vendors.map((vendor) =>
     vendor.id === selectedVendorId ? { ...vendor, storefront: selectedStorefront } : vendor,
   );
+  const storefrontContextKey = `${selectedVendorId}:${selectedStorefrontId}`;
   const storefrontOptions = storefrontSelectionOptions(vendors.map((vendor) => ({
     id: vendor.id,
     ownerUserId: vendor.ownerUserId,
@@ -882,6 +883,7 @@ export default function DashboardShell({
           )}
           {page === "products" ? (
             <ProductsManager
+              key={storefrontContextKey}
               vendors={contextVendors}
               selectedVendorId={selectedVendorId}
               onSelectVendor={handleSelectVendor}
@@ -890,6 +892,7 @@ export default function DashboardShell({
             />
           ) : page === "inventory" ? (
             <InventoryManager
+              key={storefrontContextKey}
               vendors={contextVendors}
               selectedVendorId={selectedVendorId}
               onSelectVendor={handleSelectVendor}
@@ -898,6 +901,7 @@ export default function DashboardShell({
             />
           ) : page === "orders" ? (
             <OrdersManager
+              key={storefrontContextKey}
               vendors={contextVendors}
               selectedVendorId={selectedVendorId}
               onSelectVendor={handleSelectVendor}
@@ -906,6 +910,7 @@ export default function DashboardShell({
             />
           ) : page === "storefront" ? (
             <StorefrontManager
+              key={storefrontContextKey}
               vendor={selectedVendor}
               vendors={contextVendors}
               onSelectVendor={handleSelectVendor}
@@ -913,6 +918,7 @@ export default function DashboardShell({
             />
           ) : (
             <DashboardOverview
+              key={storefrontContextKey}
               vendors={contextVendors}
               selectedVendorId={selectedVendorId}
               onSelectVendor={handleSelectVendor}
