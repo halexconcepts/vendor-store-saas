@@ -15,6 +15,8 @@
     "test:public-storefront": "node --experimental-strip-types --test src/lib/publicStorefront.test.ts",
     "test:storefront-slug": "node --experimental-strip-types --test src/lib/storefrontSlug.test.ts",
     "test:storefront-configuration": "node --experimental-strip-types --test src/lib/storefrontConfiguration.test.ts",
+    "test:dashboard-storefront-scope": "node --experimental-strip-types --test src/lib/dashboardStorefrontSelection.test.ts",
+    "test:dashboard-analytics-scope": "node --experimental-strip-types --test src/lib/dashboardAnalytics.test.ts",
     "astro": "astro",
     "generate-types": "cf workers types"
   },

@@ -39,6 +39,7 @@ export type DashboardVendor = {
   status: string;
   category: string | null;
   phone: string | null;
+  storefronts: DashboardStorefront[];
   storefront: DashboardStorefront | null;
   canManageStorefront: boolean;
 };

@@ -27,6 +27,12 @@ import InventoryManager from "../inventory/InventoryManager";
 import OrdersManager from "../orders/OrdersManager";
 import StorefrontManager from "../storefront/StorefrontManager";
 import { createSupabaseBrowserClient } from "../../lib/supabase/client";
+import {
+  accessibleStorefrontsForVendor,
+  readPreferredStorefrontSelection,
+  resolveStorefrontSelection,
+  storefrontSelectionOptions,
+} from "../../lib/dashboardStorefrontSelection";
 
 type DashboardPage = "overview" | "products" | "inventory" | "orders" | "storefront";
 
@@ -110,15 +116,45 @@ function textOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+function normalizeStorefront(row: VendorStorefrontRelation): DashboardStorefront | null {
+  if (typeof row.id !== "string" || typeof row.slug !== "string") return null;
+  return {
+    id: row.id,
+    displayName: textOrNull(row.display_name),
+    slug: row.slug,
+    status: textOrNull(row.status) ?? "unknown",
+    deletedAt: textOrNull(row.deleted_at),
+    tagline: textOrNull(row.tagline),
+    about: textOrNull(row.about),
+    whatsappNumber: textOrNull(row.whatsapp_number),
+    contactEmail: textOrNull(row.contact_email),
+    contactPhone: textOrNull(row.contact_phone),
+    announcement: textOrNull(row.announcement),
+    shippingPolicy: textOrNull(row.shipping_policy),
+    returnPolicy: textOrNull(row.return_policy),
+    seoTitle: textOrNull(row.seo_title),
+    seoDescription: textOrNull(row.seo_description),
+    brandPrimaryColor: textOrNull(row.brand_primary_color),
+    brandAccentColor: textOrNull(row.brand_accent_color),
+    themeKey: textOrNull(row.theme_key),
+    socialLinks:
+      row.social_links !== null
+      && typeof row.social_links === "object"
+      && !Array.isArray(row.social_links)
+        ? (row.social_links as Record<string, unknown>)
+        : {},
+  };
+}
+
 function normalizeVendor(
   row: VendorQueryRow,
-  storefrontRow: VendorStorefrontRelation | null,
+  storefrontRows: VendorStorefrontRelation[],
 ): DashboardVendor {
   const profile = firstRelated(row.vendor_profiles);
-  const hasStorefront =
-    storefrontRow &&
-    typeof storefrontRow.id === "string" &&
-    typeof storefrontRow.slug === "string";
+  const storefronts = storefrontRows.flatMap((storefrontRow) => {
+    const storefront = normalizeStorefront(storefrontRow);
+    return storefront ? [storefront] : [];
+  });
 
   return {
     id: typeof row.id === "string" ? row.id : "",
@@ -136,65 +172,30 @@ function normalizeVendor(
       typeof profile?.contact_phone === "string"
         ? profile.contact_phone
         : null,
-    storefront: hasStorefront
-      ? {
-          id: storefrontRow.id as string,
-          displayName: textOrNull(storefrontRow.display_name),
-          slug: storefrontRow.slug as string,
-          status: textOrNull(storefrontRow.status) ?? "unknown",
-          deletedAt: textOrNull(storefrontRow.deleted_at),
-          tagline: textOrNull(storefrontRow.tagline),
-          about: textOrNull(storefrontRow.about),
-          whatsappNumber: textOrNull(storefrontRow.whatsapp_number),
-          contactEmail: textOrNull(storefrontRow.contact_email),
-          contactPhone: textOrNull(storefrontRow.contact_phone),
-          announcement: textOrNull(storefrontRow.announcement),
-          shippingPolicy: textOrNull(storefrontRow.shipping_policy),
-          returnPolicy: textOrNull(storefrontRow.return_policy),
-          seoTitle: textOrNull(storefrontRow.seo_title),
-          seoDescription: textOrNull(storefrontRow.seo_description),
-          brandPrimaryColor: textOrNull(storefrontRow.brand_primary_color),
-          brandAccentColor: textOrNull(storefrontRow.brand_accent_color),
-          themeKey: textOrNull(storefrontRow.theme_key),
-          socialLinks:
-            storefrontRow.social_links !== null
-            && typeof storefrontRow.social_links === "object"
-            && !Array.isArray(storefrontRow.social_links)
-              ? (storefrontRow.social_links as Record<string, unknown>)
-              : {},
-        }
-      : null,
+    storefronts,
+    storefront: storefronts[0] ?? null,
     canManageStorefront: false,
   };
 }
 
-function readPreferredVendorId(): string | null {
+function readPreferredSelection() {
   try {
     const stored = window.localStorage.getItem(ACTIVE_VENDOR_KEY);
     if (!stored) return null;
-
-    const parsed: unknown = JSON.parse(stored);
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      "vendor_id" in parsed &&
-      typeof parsed.vendor_id === "string"
-    ) {
-      return parsed.vendor_id;
-    }
+    return readPreferredStorefrontSelection(JSON.parse(stored));
   } catch {}
 
   return null;
 }
 
-function persistActiveVendor(vendor: DashboardVendor): void {
+function persistActiveVendor(vendor: DashboardVendor, storefront: DashboardStorefront | null): void {
   try {
     window.localStorage.setItem(
       ACTIVE_VENDOR_KEY,
       JSON.stringify({
         vendor_id: vendor.id,
-        storefront_id: vendor.storefront?.id ?? null,
-        slug: vendor.storefront?.slug ?? "",
+        storefront_id: storefront?.id ?? null,
+        slug: storefront?.slug ?? "",
         status: vendor.status,
       }),
     );
@@ -282,6 +283,7 @@ export default function DashboardShell({
   const [userEmail, setUserEmail] = useState("");
   const [vendors, setVendors] = useState<DashboardVendor[]>([]);
   const [selectedVendorId, setSelectedVendorId] = useState("");
+  const [selectedStorefrontId, setSelectedStorefrontId] = useState("");
   const [loadError, setLoadError] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -361,6 +363,7 @@ export default function DashboardShell({
         if (error) {
           setVendors([]);
           setSelectedVendorId("");
+          setSelectedStorefrontId("");
           setLoadError(
             "We couldn't load your vendor information. Please try again.",
           );
@@ -392,6 +395,7 @@ export default function DashboardShell({
           if (storefrontResult.error) {
             setVendors([]);
             setSelectedVendorId("");
+            setSelectedStorefrontId("");
             setLoadError(
               "We couldn't load your Storefront information. Please try again.",
             );
@@ -402,43 +406,90 @@ export default function DashboardShell({
           storefrontMemberships = (storefrontMembershipResult.data ?? []) as StorefrontMembershipRow[];
           storefrontRows = (storefrontResult.data ?? []) as VendorStorefrontRelation[];
         }
-        const storefrontByVendor = new Map<string, VendorStorefrontRelation>();
+        const storefrontsByVendor = new Map<string, VendorStorefrontRelation[]>();
         for (const storefrontRow of storefrontRows) {
           if (
             typeof storefrontRow.id === "string"
             && typeof storefrontRow.vendor_id === "string"
             && !storefrontRow.deleted_at
-            && !storefrontByVendor.has(storefrontRow.vendor_id)
           ) {
-            storefrontByVendor.set(storefrontRow.vendor_id, storefrontRow);
+            const current = storefrontsByVendor.get(storefrontRow.vendor_id) ?? [];
+            current.push(storefrontRow);
+            storefrontsByVendor.set(storefrontRow.vendor_id, current);
           }
         }
         const loadedVendors = vendorRows
           .map((row) =>
             normalizeVendor(
               row,
-              typeof row.id === "string" ? storefrontByVendor.get(row.id) ?? null : null,
+              typeof row.id === "string" ? storefrontsByVendor.get(row.id) ?? [] : [],
             ),
           )
           .filter((vendor) => Boolean(vendor.id));
         for (const vendor of loadedVendors) {
           const membership = vendorMemberships.find((row) => row.vendor_id === vendor.id);
-          const assigned = storefrontMemberships.some((row) => row.vendor_id === vendor.id && row.storefront_id === vendor.storefront?.id);
-          vendor.canManageStorefront = vendor.ownerUserId === userId || Boolean(membership && (membership.role === "admin" || (membership.permissions?.["storefront:manage"] === true && (!vendor.storefront || assigned))));
+          const selectionVendor = {
+            id: vendor.id,
+            ownerUserId: vendor.ownerUserId,
+            businessName: vendor.businessName,
+            storefronts: vendor.storefronts.map((storefront) => ({
+              id: storefront.id,
+              vendorId: vendor.id,
+              vendorName: vendor.businessName,
+              displayName: storefront.displayName,
+              slug: storefront.slug,
+            })),
+          };
+          const visibleIds = new Set(
+            accessibleStorefrontsForVendor(
+              selectionVendor,
+              userId,
+              membership ? [{ vendorId: vendor.id, role: membership.role, status: "active" }] : [],
+              storefrontMemberships.map((assignment) => ({
+                vendorId: assignment.vendor_id,
+                storefrontId: assignment.storefront_id,
+                status: assignment.status,
+              })),
+            ).map((storefront) => storefront.id),
+          );
+          vendor.storefronts = vendor.storefronts.filter((storefront) => visibleIds.has(storefront.id));
+          vendor.storefront = vendor.storefronts[0] ?? null;
+          const isOwner = vendor.ownerUserId === userId;
+          const isAdmin = membership?.role === "admin";
+          vendor.canManageStorefront = isOwner || isAdmin || Boolean(
+            membership?.permissions?.["storefront:manage"] === true
+            && (vendor.storefronts.length > 0 || (storefrontsByVendor.get(vendor.id)?.length ?? 0) === 0),
+          );
         }
-        const preferredVendorId = readPreferredVendorId();
-        const selectedVendor =
-          loadedVendors.find(
-            (vendor) => vendor.id === preferredVendorId,
-          ) ??
-          loadedVendors[0] ??
-          null;
+        const selectionVendors = loadedVendors.map((vendor) => ({
+          id: vendor.id,
+          ownerUserId: vendor.ownerUserId,
+          businessName: vendor.businessName,
+          storefronts: vendor.storefronts.map((storefront) => ({
+            id: storefront.id,
+            vendorId: vendor.id,
+            vendorName: vendor.businessName,
+            displayName: storefront.displayName,
+            slug: storefront.slug,
+          })),
+        }));
+        const selection = resolveStorefrontSelection(
+          selectionVendors,
+          readPreferredSelection() ?? { vendorId: null, storefrontId: null },
+        );
+        const selectedVendor = selection
+          ? loadedVendors.find((vendor) => vendor.id === selection.vendorId) ?? null
+          : loadedVendors[0] ?? null;
+        const selectedStorefront = selectedVendor?.storefronts.find(
+          (storefront) => storefront.id === selection?.storefrontId,
+        ) ?? selectedVendor?.storefronts[0] ?? null;
 
         setVendors(loadedVendors);
         setSelectedVendorId(selectedVendor?.id ?? "");
+        setSelectedStorefrontId(selectedStorefront?.id ?? "");
 
         if (selectedVendor) {
-          persistActiveVendor(selectedVendor);
+          persistActiveVendor(selectedVendor, selectedStorefront ?? null);
         } else {
           clearActiveVendor();
         }
@@ -448,6 +499,7 @@ export default function DashboardShell({
         if (cancelled) return;
         setVendors([]);
         setSelectedVendorId("");
+        setSelectedStorefrontId("");
         setLoadError(
           "We couldn't load your vendor information. Check your connection and try again.",
         );
@@ -532,31 +584,40 @@ export default function DashboardShell({
     const vendor = vendors.find((entry) => entry.id === vendorId);
     if (!vendor) return;
 
+    const nextStorefront = vendor.storefronts.find((storefront) => storefront.id === selectedStorefrontId)
+      ?? vendor.storefronts[0]
+      ?? null;
     setSelectedVendorId(vendor.id);
-    persistActiveVendor(vendor);
+    setSelectedStorefrontId(nextStorefront?.id ?? "");
+    persistActiveVendor(vendor, nextStorefront);
   }
 
   function handleSelectStorefront(storefrontId: string) {
     const vendor = vendors.find(
-      (entry) =>
-        entry.storefront
-        && !entry.storefront.deletedAt
-        && entry.storefront.id === storefrontId,
+      (entry) => entry.storefronts.some((storefront) => storefront.id === storefrontId && !storefront.deletedAt),
     );
     if (!vendor) return;
+    const storefront = vendor.storefronts.find((entry) => entry.id === storefrontId) ?? null;
 
     setSelectedVendorId(vendor.id);
-    persistActiveVendor(vendor);
+    setSelectedStorefrontId(storefront?.id ?? "");
+    persistActiveVendor(vendor, storefront);
   }
 
   function handleStorefrontUpdated(patch: Partial<DashboardStorefront>) {
     if (!selectedVendorId) return;
     setVendors((current) =>
-      current.map((vendor) =>
-        vendor.id === selectedVendorId && vendor.storefront
-          ? { ...vendor, storefront: { ...vendor.storefront, ...patch } }
-          : vendor,
-      ),
+      current.map((vendor) => {
+        if (vendor.id !== selectedVendorId) return vendor;
+        const storefronts = vendor.storefronts.map((storefront) =>
+          storefront.id === selectedStorefrontId ? { ...storefront, ...patch } : storefront,
+        );
+        return {
+          ...vendor,
+          storefronts,
+          storefront: storefronts.find((storefront) => storefront.id === selectedStorefrontId) ?? null,
+        };
+      }),
     );
   }
 
@@ -590,20 +651,30 @@ export default function DashboardShell({
   const initial = (userEmail.trim()[0] ?? "Z").toUpperCase();
   const desktopSidebarWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth;
   const shellStyle = { "--dashboard-sidebar-width": `${desktopSidebarWidth}px` } as CSSProperties;
-  const selectedVendor = vendors.find((vendor) => vendor.id === selectedVendorId) ?? null;
-  const selectedStorefront =
-    selectedVendor?.storefront && !selectedVendor.storefront.deletedAt
-      ? selectedVendor.storefront
-      : null;
-  const storefrontOptions = vendors.flatMap((vendor) =>
-    vendor.storefront && !vendor.storefront.deletedAt
-      ? [{
-          id: vendor.storefront.id,
-          vendorId: vendor.id,
-          label: `${vendor.storefront.displayName || vendor.storefront.slug} — ${vendor.businessName}`,
-        }]
-      : [],
+  const selectedVendorRecord = vendors.find((vendor) => vendor.id === selectedVendorId) ?? null;
+  const selectedStorefront = selectedVendorRecord?.storefronts.find(
+    (storefront) => storefront.id === selectedStorefrontId && !storefront.deletedAt,
+  ) ?? null;
+  const selectedVendor = selectedVendorRecord
+    ? { ...selectedVendorRecord, storefront: selectedStorefront }
+    : null;
+  const contextVendors = vendors.map((vendor) =>
+    vendor.id === selectedVendorId ? { ...vendor, storefront: selectedStorefront } : vendor,
   );
+  const storefrontOptions = storefrontSelectionOptions(vendors.map((vendor) => ({
+    id: vendor.id,
+    ownerUserId: vendor.ownerUserId,
+    businessName: vendor.businessName,
+    storefronts: vendor.storefronts
+      .filter((storefront) => !storefront.deletedAt)
+      .map((storefront) => ({
+        id: storefront.id,
+        vendorId: vendor.id,
+        vendorName: vendor.businessName,
+        displayName: storefront.displayName,
+        slug: storefront.slug,
+      })),
+  })));
 
   return (
     <div className={`min-h-screen bg-background ${resizingSidebar ? "select-none" : ""}`} style={shellStyle}>
@@ -811,7 +882,7 @@ export default function DashboardShell({
           )}
           {page === "products" ? (
             <ProductsManager
-              vendors={vendors}
+              vendors={contextVendors}
               selectedVendorId={selectedVendorId}
               onSelectVendor={handleSelectVendor}
               loadError={loadError || undefined}
@@ -819,7 +890,7 @@ export default function DashboardShell({
             />
           ) : page === "inventory" ? (
             <InventoryManager
-              vendors={vendors}
+              vendors={contextVendors}
               selectedVendorId={selectedVendorId}
               onSelectVendor={handleSelectVendor}
               loadError={loadError || undefined}
@@ -827,7 +898,7 @@ export default function DashboardShell({
             />
           ) : page === "orders" ? (
             <OrdersManager
-              vendors={vendors}
+              vendors={contextVendors}
               selectedVendorId={selectedVendorId}
               onSelectVendor={handleSelectVendor}
               loadError={loadError || undefined}
@@ -836,13 +907,13 @@ export default function DashboardShell({
           ) : page === "storefront" ? (
             <StorefrontManager
               vendor={selectedVendor}
-              vendors={vendors}
+              vendors={contextVendors}
               onSelectVendor={handleSelectVendor}
               onStorefrontUpdated={handleStorefrontUpdated}
             />
           ) : (
             <DashboardOverview
-              vendors={vendors}
+              vendors={contextVendors}
               selectedVendorId={selectedVendorId}
               onSelectVendor={handleSelectVendor}
               loadError={loadError || undefined}
