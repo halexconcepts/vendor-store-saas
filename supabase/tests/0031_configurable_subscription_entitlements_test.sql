@@ -52,6 +52,7 @@ begin
     ('00000000-0000-0000-0000-000000000000',v_member_two,'authenticated','authenticated','m31-member2-'||v_member_two||'@example.test','',now(),'{}','{}',now(),now());
   insert into public.vendors(id,owner_user_id,business_name,status)
     values(v_vendor,v_owner,'0031 entitlement vendor','active'),(v_other_vendor,v_other_owner,'0031 complimentary vendor','active');
+  update auth.users set raw_app_meta_data='{"provider":"email","platform_role":"super_admin"}'::jsonb where id=v_admin;
   update auth.users set raw_user_meta_data='{"platform_role":"super_admin"}'::jsonb where id=v_owner;
   insert into public.storefronts(id,vendor_id,slug,display_name,status)
     values(v_storefront,v_vendor,'m31-entitlement-store','0031 entitlement Store','draft'),

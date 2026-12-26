@@ -19,6 +19,7 @@
     "test:dashboard-analytics-scope": "node --experimental-strip-types --test src/lib/dashboardAnalytics.test.ts",
     "test:storefront-request-scope": "node --experimental-strip-types --test src/lib/storefrontRequestScope.test.ts",
     "test:platform-admin": "node --experimental-strip-types --test src/lib/platformAdmin.test.ts",
+    "bootstrap:first-super-admin": "node --experimental-strip-types scripts/bootstrap-first-super-admin.mjs",
     "astro": "astro",
     "generate-types": "cf workers types"
   },

@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "cloudflare:workers";
+import { hasServiceRoleConfiguration } from "../../../lib/platformAdmin";
 
 export const prerender = false;
 
@@ -25,7 +26,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
   const url = import.meta.env.PUBLIC_SUPABASE_URL;
   const serviceKey = (env as unknown as { SUPABASE_SERVICE_ROLE_KEY?: string }).SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) return new Response(JSON.stringify({ error: "Payment submission is temporarily unavailable." }), { status: 503, headers });
+  if (!url || !hasServiceRoleConfiguration(serviceKey)) return new Response(JSON.stringify({ error: "Payment submission is temporarily unavailable." }), { status: 503, headers });
 
   const supabase = createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data, error } = await supabase.rpc("submit_order_payment_details", {

@@ -122,6 +122,7 @@ export default function SuperAdminConsole() {
   const [globalStartsAt, setGlobalStartsAt] = useState("");
   const [globalEndsAt, setGlobalEndsAt] = useState("");
   const [roleTargetId, setRoleTargetId] = useState("");
+  const [workerRoleConfigured, setWorkerRoleConfigured] = useState<boolean | null>(null);
 
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
 
@@ -166,6 +167,26 @@ export default function SuperAdminConsole() {
   }, [supabase]);
 
   useEffect(() => { void loadData(); }, [loadData]);
+
+  useEffect(() => {
+    if (tab !== "roles") return;
+    let cancelled = false;
+    setWorkerRoleConfigured(null);
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const token = data.session?.access_token;
+        if (!token) throw new Error("Sign in again.");
+        const response = await fetch("/api/admin/platform-role", { headers: { Authorization: `Bearer ${token}` } });
+        const result = await response.json() as { configured?: boolean };
+        if (!response.ok || typeof result.configured !== "boolean") throw new Error("Worker status unavailable.");
+        if (!cancelled) setWorkerRoleConfigured(result.configured);
+      } catch {
+        if (!cancelled) setWorkerRoleConfigured(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [supabase, tab]);
 
   function resetPlanForm() {
     setEditingPlanId(null); setPlanKey(""); setPlanName(""); setPlanDescription(""); setPlanActive(false);
@@ -393,6 +414,7 @@ export default function SuperAdminConsole() {
 
         {tab === "roles" && <section className="space-y-5">
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><b>Trusted role security.</b> Access is read only from signed Auth <code>app_metadata.platform_role</code>. Vendor roles and user-editable <code>user_metadata</code> do not grant platform access. First Super Admin bootstrap must be performed through trusted Supabase Auth administration; this page can grant or revoke later roles through a server-only service key. Self-revocation is blocked.</div>
+          <div role="status" className={`rounded-xl border p-4 text-sm ${workerRoleConfigured ? "border-green-200 bg-green-50 text-green-900" : "border-amber-200 bg-amber-50 text-amber-950"}`}>Worker service-role secret: <b>{workerRoleConfigured === null ? "Checking configuration…" : workerRoleConfigured ? "Configured (secret value hidden)" : "Missing or unavailable; role changes fail closed"}</b></div>
           <form onSubmit={(event) => void provisionRole(event, true)} className="space-y-3 rounded-xl border border-border bg-white p-4 sm:p-5"><h2 className="text-xl font-extrabold text-brand-950">Grant trusted Super Admin role</h2><p className="text-sm text-muted">Use an existing Auth user ID. Do not enter passwords, access tokens, or service credentials.</p><label className="block"><span className={labelClass}>Auth user ID</span><input required pattern={UUID_RE.source} value={roleTargetId} onChange={(event) => setRoleTargetId(event.target.value)} className={inputClass} placeholder="UUID" /></label><button disabled={saving} className="rounded-lg bg-brand-950 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Grant trusted platform role</button></form>
           <form onSubmit={(event) => void provisionRole(event, false)} className="space-y-3 rounded-xl border border-red-200 bg-white p-4 sm:p-5"><h2 className="text-xl font-extrabold text-brand-950">Revoke trusted Super Admin role</h2><label className="block"><span className={labelClass}>Auth user ID</span><input required pattern={UUID_RE.source} value={roleTargetId} onChange={(event) => setRoleTargetId(event.target.value)} className={inputClass} placeholder="UUID" /></label><button disabled={saving} className="rounded-lg border border-red-300 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">Revoke trusted platform role</button></form>
           <div><h2 className="mb-2 text-lg font-bold text-brand-950">Recent subscription administration audit</h2><Table headers={["Actor user", "Action", "Subject", "Subject ID", "Vendor", "Created"]}>{audit.map((row) => <tr key={row.id}><DataCell mono>{row.actor_user_id}</DataCell><DataCell>{row.action}</DataCell><DataCell>{row.subject_type}</DataCell><DataCell mono>{row.subject_id ?? "—"}</DataCell><DataCell mono>{row.vendor_id ?? "—"}</DataCell><DataCell>{dateText(row.created_at)}</DataCell></tr>)}{!audit.length && <tr><DataCell>No platform subscription audit events found.</DataCell></tr>}</Table></div>

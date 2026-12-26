@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "cloudflare:workers";
+import { hasServiceRoleConfiguration } from "../../../lib/platformAdmin";
 
 export const prerender = false;
 
@@ -92,7 +93,7 @@ export const POST: APIRoute = async ({ request }) => {
 
   const url = import.meta.env.PUBLIC_SUPABASE_URL;
   const serviceKey = (env as unknown as { SUPABASE_SERVICE_ROLE_KEY?: string }).SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) return json({ error: "Checkout is temporarily unavailable." }, 503);
+  if (!url || !hasServiceRoleConfiguration(serviceKey)) return json({ error: "Checkout is temporarily unavailable." }, 503);
 
   const supabase = createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data, error } = await supabase.rpc("create_public_storefront_order", {

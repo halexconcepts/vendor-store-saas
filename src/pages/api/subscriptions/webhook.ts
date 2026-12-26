@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "cloudflare:workers";
+import { hasServiceRoleConfiguration } from "../../../lib/platformAdmin";
 
 export const prerender = false;
 
@@ -52,7 +53,7 @@ export const POST: APIRoute = async ({ request }) => {
   const url = import.meta.env.PUBLIC_SUPABASE_URL;
   const serviceKey = workerEnv.SUPABASE_SERVICE_ROLE_KEY;
   const paystackSecret = workerEnv.PAYSTACK_SECRET_KEY;
-  if (!url || !serviceKey || !paystackSecret) return json({ error: "Webhook processing is not configured." }, 503);
+  if (!url || !hasServiceRoleConfiguration(serviceKey) || !paystackSecret) return json({ error: "Webhook processing is not configured." }, 503);
 
   const length = Number(request.headers.get("content-length") ?? 0);
   if (length > 131_072) return json({ error: "Request too large." }, 413);

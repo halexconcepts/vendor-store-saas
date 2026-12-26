@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "cloudflare:workers";
+import { hasServiceRoleConfiguration } from "../../../lib/platformAdmin";
 
 export const prerender = false;
 
@@ -32,7 +33,7 @@ export const POST: APIRoute = async ({ request }) => {
   const workerEnv = env as unknown as { SUPABASE_SERVICE_ROLE_KEY?: string; PAYSTACK_SECRET_KEY?: string };
   const url = import.meta.env.PUBLIC_SUPABASE_URL;
   const anonKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey || !workerEnv.SUPABASE_SERVICE_ROLE_KEY || !workerEnv.PAYSTACK_SECRET_KEY) {
+  if (!url || !anonKey || !hasServiceRoleConfiguration(workerEnv.SUPABASE_SERVICE_ROLE_KEY) || !workerEnv.PAYSTACK_SECRET_KEY) {
     return json({ error: "Subscription payments are not configured." }, 503);
   }
 

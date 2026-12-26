@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "cloudflare:workers";
-import { canRevokePlatformRole, isTrustedSuperAdmin } from "../../../lib/platformAdmin";
+import { canRevokePlatformRole, hasServiceRoleConfiguration, isTrustedSuperAdmin } from "../../../lib/platformAdmin";
 
 export const prerender = false;
 
@@ -41,7 +41,7 @@ export const POST: APIRoute = async ({ request }) => {
   const workerEnv = env as unknown as { SUPABASE_SERVICE_ROLE_KEY?: string };
   const url = import.meta.env.PUBLIC_SUPABASE_URL;
   const anonKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey || !workerEnv.SUPABASE_SERVICE_ROLE_KEY) {
+  if (!url || !anonKey) {
     return json({ error: "Trusted role provisioning is not configured on this Worker." }, 503);
   }
 
@@ -55,6 +55,9 @@ export const POST: APIRoute = async ({ request }) => {
   if (!isTrustedSuperAdmin(actor)) return json({ error: "Super Admin access is required." }, 403);
   if (!canRevokePlatformRole(actor.id, targetUserId, enabled)) {
     return json({ error: "Use another Super Admin to revoke your own platform role." }, 400);
+  }
+  if (!hasServiceRoleConfiguration(workerEnv.SUPABASE_SERVICE_ROLE_KEY)) {
+    return json({ error: "Trusted role provisioning is not configured on this Worker." }, 503);
   }
 
   const service = createClient(url, workerEnv.SUPABASE_SERVICE_ROLE_KEY, {
@@ -72,4 +75,21 @@ export const POST: APIRoute = async ({ request }) => {
   });
   if (updateError) return json({ error: "The trusted platform role could not be updated." }, 502);
   return json({ updated: true, enabled });
+};
+
+export const GET: APIRoute = async ({ request }) => {
+  const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!bearer || bearer.length > 4096) return json({ error: "Sign in as a Super Admin to continue." }, 401);
+  const url = import.meta.env.PUBLIC_SUPABASE_URL;
+  const anonKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) return json({ error: "Platform role status is unavailable." }, 503);
+  const actorClient = createClient(url, anonKey, {
+    global: { headers: { Authorization: `Bearer ${bearer}` } },
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const { data, error } = await actorClient.auth.getUser(bearer);
+  if (error || !data.user) return json({ error: "Your session is not valid. Sign in again." }, 401);
+  if (!isTrustedSuperAdmin(data.user)) return json({ error: "Super Admin access is required." }, 403);
+  const workerEnv = env as unknown as { SUPABASE_SERVICE_ROLE_KEY?: string };
+  return json({ configured: hasServiceRoleConfiguration(workerEnv.SUPABASE_SERVICE_ROLE_KEY) });
 };
