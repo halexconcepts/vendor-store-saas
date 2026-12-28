@@ -40,8 +40,21 @@ begin
     ('00000000-0000-0000-0000-000000000000',v_second,'authenticated','authenticated','m33-second-'||v_second||'@example.test','',now(),'{}','{}',now(),now()),
     ('00000000-0000-0000-0000-000000000000',v_vendor_user,'authenticated','authenticated','m33-vendor-'||v_vendor_user||'@example.test','',now(),'{}','{"platform_role":"super_admin"}',now(),now());
   insert into zuta_0033_test.ids values('admin',v_admin),('second',v_second),('vendor_user',v_vendor_user);
-end;
+end
 $$;
+
+select (
+  not exists (select 1 from public.platform_admin_bootstrap)
+  and not exists (
+    select 1 from auth.users
+    where raw_app_meta_data->>'platform_role'='super_admin'
+  )
+) as clean_bootstrap_state \gset
+create table zuta_0033_test.before_state as
+select
+  (select count(*) from public.platform_admin_bootstrap) as bootstrap_rows,
+  (select coalesce(jsonb_agg(to_jsonb(b)), '[]'::jsonb) from public.platform_admin_bootstrap b) as bootstrap_rows_json;
+grant select on zuta_0033_test.before_state to service_role;
 
 select zuta_0033_test.assert(
   (select relrowsecurity from pg_class where oid='public.platform_admin_bootstrap'::regclass)
@@ -65,6 +78,7 @@ select zuta_0033_test.assert(not has_table_privilege('authenticated','public.pla
 
 set role service_role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
+\if :clean_bootstrap_state
 select zuta_0033_test.assert(public.reserve_platform_admin_bootstrap(zuta_0033_test.id('admin')),
   'trusted operator reserves one existing Auth user for first-admin bootstrap');
 select zuta_0033_test.assert(public.reserve_platform_admin_bootstrap(zuta_0033_test.id('admin')),
@@ -73,15 +87,38 @@ select zuta_0033_test.expect_sqlstate('a concurrent/different target cannot rese
   'select public.reserve_platform_admin_bootstrap(%L)',zuta_0033_test.id('second')),'23514');
 select zuta_0033_test.expect_sqlstate('unconfirmed Auth role cannot complete bootstrap',format(
   'select public.complete_platform_admin_bootstrap(%L)',zuta_0033_test.id('admin')),'23514');
+\else
+select zuta_0033_test.expect_sqlstate('existing bootstrap or trusted Super Admin state refuses a new reservation',format(
+  'select public.reserve_platform_admin_bootstrap(%L)',zuta_0033_test.id('admin')),'23514');
+select zuta_0033_test.expect_sqlstate('existing bootstrap state rejects finalizing an unrelated test user',format(
+  'select public.complete_platform_admin_bootstrap(%L)',zuta_0033_test.id('admin')),'42501');
+select zuta_0033_test.assert(
+  (select count(*) from public.platform_admin_bootstrap) = (select bootstrap_rows from zuta_0033_test.before_state)
+  and (select coalesce(jsonb_agg(to_jsonb(b) order by b.started_at, b.target_user_id), '[]'::jsonb)
+       from public.platform_admin_bootstrap b)
+      = (select bootstrap_rows_json from zuta_0033_test.before_state),
+  'existing first-admin bootstrap state was preserved unchanged');
+\endif
 reset role;
 update auth.users set raw_app_meta_data='{"provider":"email","platform_role":"super_admin"}'::jsonb
   where id=zuta_0033_test.id('admin');
 set role service_role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
+\if :clean_bootstrap_state
 select zuta_0033_test.assert(public.complete_platform_admin_bootstrap(zuta_0033_test.id('admin')),
   'bootstrap finalization requires the target trusted app_metadata claim');
 select zuta_0033_test.expect_sqlstate('completed one-time bootstrap cannot nominate another first admin',format(
   'select public.reserve_platform_admin_bootstrap(%L)',zuta_0033_test.id('second')),'23514');
+\else
+select zuta_0033_test.expect_sqlstate('trusted metadata cannot bypass the existing bootstrap reservation',format(
+  'select public.complete_platform_admin_bootstrap(%L)',zuta_0033_test.id('admin')),'42501');
+select zuta_0033_test.assert(
+  (select count(*) from public.platform_admin_bootstrap) = (select bootstrap_rows from zuta_0033_test.before_state)
+  and (select coalesce(jsonb_agg(to_jsonb(b) order by b.started_at, b.target_user_id), '[]'::jsonb)
+       from public.platform_admin_bootstrap b)
+      = (select bootstrap_rows_json from zuta_0033_test.before_state),
+  'failed bootstrap calls left the existing reservation unchanged');
+\endif
 
 set role authenticated;
 select set_config('request.jwt.claims',jsonb_build_object('sub',zuta_0033_test.id('admin'),'role','authenticated',

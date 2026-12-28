@@ -20,6 +20,8 @@
     "test:storefront-request-scope": "node --experimental-strip-types --test src/lib/storefrontRequestScope.test.ts",
     "test:platform-admin": "node --experimental-strip-types --test src/lib/platformAdmin.test.ts",
     "test:order-payment-proofs": "node --experimental-strip-types --test src/lib/orderPaymentProofs.test.ts",
+    "test:order-journey": "node --experimental-strip-types --test src/lib/orderJourney.test.ts",
+    "test:payment-proof-cleanup": "node --experimental-strip-types --test src/lib/paymentProofCleanup.test.ts",
     "bootstrap:first-super-admin": "node --experimental-strip-types scripts/bootstrap-first-super-admin.mjs",
     "astro": "astro",
     "generate-types": "cf workers types"

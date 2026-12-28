@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "cloudflare:workers";
 import { hasServiceRoleConfiguration } from "../../../lib/platformAdmin";
+import { isCheckoutAccessToken } from "../../../lib/orderJourney";
 
 export const prerender = false;
 
@@ -35,6 +36,9 @@ export const POST: APIRoute = async ({ request }) => {
   const storefrontId = typeof payload.storefrontId === "string" ? payload.storefrontId : "";
   const paymentMethodId = typeof payload.paymentMethodId === "string" ? payload.paymentMethodId : "";
   const idempotencyKey = payload.idempotencyKey == null ? null : typeof payload.idempotencyKey === "string" ? payload.idempotencyKey : "";
+  const orderAccessToken = payload.orderAccessToken ?? null;
+  const invoiceAccessToken = payload.invoiceAccessToken ?? null;
+  const hasAccessTokens = orderAccessToken !== null || invoiceAccessToken !== null;
   const customer = payload.customer && typeof payload.customer === "object" && !Array.isArray(payload.customer)
     ? payload.customer as Record<string, unknown>
     : null;
@@ -44,7 +48,8 @@ export const POST: APIRoute = async ({ request }) => {
   const lines = Array.isArray(payload.lines) ? payload.lines as unknown[] : [];
   if (!UUID.test(storefrontId) || !UUID.test(paymentMethodId) || !customer || !delivery
     || lines.length < 1 || lines.length > 50
-    || (idempotencyKey !== null && (idempotencyKey.length < 16 || idempotencyKey.length > 128))) {
+    || (idempotencyKey !== null && (idempotencyKey.length < 16 || idempotencyKey.length > 128))
+    || (hasAccessTokens && (!isCheckoutAccessToken(orderAccessToken) || !isCheckoutAccessToken(invoiceAccessToken)))) {
     return json({ error: "Checkout details are invalid." }, 400);
   }
   const name = typeof customer.name === "string" ? customer.name.trim() : "";
@@ -103,6 +108,8 @@ export const POST: APIRoute = async ({ request }) => {
     p_payment_method_id: paymentMethodId,
     p_lines: lineInputs,
     p_idempotency_key: idempotencyKey,
+    p_order_access_token: orderAccessToken,
+    p_invoice_access_token: invoiceAccessToken,
   });
   if (error || !data) {
     return json({ error: "We couldn't place this order. Check the items, payment method, and delivery details." }, 400);

@@ -206,6 +206,8 @@ export default function OrdersManager({ vendors, selectedVendorId, onSelectVendo
         p_payment_method_id: paymentMethodId,
         p_lines: validLines.map((line) => ({ product_id: line.productId, variant_id: line.variantId, quantity: line.quantity })),
         p_idempotency_key: idempotencyKey.current,
+        p_order_access_token: null,
+        p_invoice_access_token: null,
       });
       if (rpcError) throw rpcError;
       idempotencyKey.current = null;

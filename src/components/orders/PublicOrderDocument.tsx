@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import { AlertCircle, CheckCircle2, Loader2, Send, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, Download, Loader2, Send, Upload } from "lucide-react";
 import Button from "../ui/Button";
 import Card from "../ui/Card";
 import Input from "../ui/Input";
@@ -12,12 +12,19 @@ import {
   paymentProofStatusLabel,
   validatePaymentProofFile,
 } from "../../lib/orderPaymentProofs";
+import {
+  isCheckoutAccessToken,
+  orderJourneyPaths,
+  publicDocumentRpc,
+  type PublicDocumentAccess,
+  type PublicDocumentKind,
+} from "../../lib/orderJourney";
 
-type Kind = "order" | "invoice" | "receipt";
-type Props = { kind: Kind; token: string };
+type Kind = Exclude<PublicDocumentKind, "thank-you">;
+type Props = { kind: Kind; token: string; access?: PublicDocumentAccess };
 type DocumentData = Record<string, unknown>;
 
-export default function PublicOrderDocument({ kind, token }: Props) {
+export default function PublicOrderDocument({ kind, token, access = "document-token" }: Props) {
   const [document, setDocument] = useState<DocumentData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -28,13 +35,20 @@ export default function PublicOrderDocument({ kind, token }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    if (!isCheckoutAccessToken(token)) {
+      setDocument(null);
+      setError("This link is invalid, expired, or has been revoked.");
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     void (async () => {
-      const { data, error: rpcError } = await createSupabaseBrowserClient().rpc(
-        kind === "invoice" ? "get_public_invoice" : kind === "receipt" ? "get_public_receipt" : "get_public_order",
-        { p_token: token },
-      );
+      const rpc = publicDocumentRpc(kind, access);
+      const params = access === "order-token" && kind !== "order"
+        ? { p_order_token: token }
+        : { p_token: token };
+      const { data, error: rpcError } = await createSupabaseBrowserClient().rpc(rpc, params);
       if (cancelled) return;
       if (rpcError || !data) {
         setDocument(null);
@@ -46,7 +60,7 @@ export default function PublicOrderDocument({ kind, token }: Props) {
       setLoading(false);
     })();
     return () => { cancelled = true; };
-  }, [kind, token, reloadKey]);
+  }, [kind, token, access, reloadKey]);
 
   const submitPaymentDetails = async (event: FormEvent) => {
     event.preventDefault();
@@ -113,7 +127,9 @@ export default function PublicOrderDocument({ kind, token }: Props) {
 
   const orderNumber = String(document.order_number ?? "");
   const items = Array.isArray(document.items) ? document.items as Array<Record<string, unknown>> : [];
-  const total = Number(document.total_kobo ?? document.amount_paid_kobo ?? 0);
+  const total = Number(kind === "receipt"
+    ? document.amount_paid_kobo ?? document.total_kobo ?? 0
+    : document.total_kobo ?? document.amount_paid_kobo ?? 0);
   const bankDetails = bankTransferDetails(document.payment_public_config);
   const orderStatus = String(document.order_status ?? "");
   const paymentStatus = String(document.payment_status ?? "");
@@ -122,12 +138,24 @@ export default function PublicOrderDocument({ kind, token }: Props) {
   const rejectionReason = typeof document.payment_rejection_reason === "string" ? document.payment_rejection_reason : "";
   const canSubmit = kind === "order" && paymentStatus === "unpaid" && orderStatus !== "cancelled";
   const awaitingConfirmation = kind === "order" && paymentStatus === "pending_confirmation";
+  const orderTokenPaths = kind === "order" ? orderJourneyPaths(token) : null;
+  const hasInvoice = typeof document.invoice_number === "string" && document.invoice_number.length > 0;
+  const hasReceipt = typeof document.receipt_number === "string" && document.receipt_number.length > 0;
 
   return <Card className="mx-auto mt-8 max-w-2xl space-y-5 p-5 sm:p-8">
-    <header className="border-b border-border pb-4">
-      <p className="text-xs font-bold uppercase tracking-widest text-muted">Zụta · {kind}</p>
-      <h1 className="mt-2 text-2xl font-extrabold text-brand-950">{String(document.invoice_number ?? document.receipt_number ?? orderNumber)}</h1>
-      <p className="mt-1 text-sm text-muted">{kind !== "order" ? `Order ${orderNumber}` : String(document.customer_name ?? "Customer order")}</p>
+    <header className="flex items-start justify-between gap-4 border-b border-border pb-4">
+      <div>
+        <p className="text-xs font-bold uppercase tracking-widest text-muted">Zụta · {kind}</p>
+        <h1 className="mt-2 text-2xl font-extrabold text-brand-950">{String(document.invoice_number ?? document.receipt_number ?? orderNumber)}</h1>
+        <p className="mt-1 text-sm text-muted">{kind !== "order" ? `Order ${orderNumber}` : String(document.customer_name ?? "Customer order")}</p>
+      </div>
+      {kind !== "order" && <button
+        type="button"
+        onClick={() => window.print()}
+        className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-white px-4 py-2 text-sm font-semibold text-brand-950 hover:bg-gray-50 print:hidden"
+      >
+        <Download className="h-4 w-4" aria-hidden="true" />Print / save PDF
+      </button>}
     </header>
     {document.status && <p className="text-sm capitalize text-muted">Status: {String(document.status)}</p>}
     {document.order_status && (
@@ -144,6 +172,14 @@ export default function PublicOrderDocument({ kind, token }: Props) {
     <div className="flex justify-between border-t border-border pt-4 text-lg font-extrabold text-brand-950">
       <span>{kind === "receipt" ? "Paid" : "Total"}</span><span>{formatNairaFromKobo(total)}</span>
     </div>
+    {orderTokenPaths && (hasInvoice || hasReceipt) && <div className="flex flex-wrap gap-2 print:hidden">
+      {hasInvoice && <a href={orderTokenPaths.invoice} className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-white px-4 py-2 text-sm font-semibold text-brand-950 hover:bg-gray-50">
+        <Download className="h-4 w-4" aria-hidden="true" />View invoice
+      </a>}
+      {hasReceipt && <a href={orderTokenPaths.receipt} className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-white px-4 py-2 text-sm font-semibold text-brand-950 hover:bg-gray-50">
+        <Download className="h-4 w-4" aria-hidden="true" />View receipt
+      </a>}
+    </div>}
     {document.payment_method_label && <section className="rounded-xl bg-surface p-4">
       <h2 className="font-bold text-brand-950">Payment instructions</h2>
       <p className="mt-1 text-sm text-muted">{String(document.payment_method_label)}</p>

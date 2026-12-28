@@ -1,0 +1,13 @@
+---
+import BaseLayout from "../../../layouts/BaseLayout.astro";
+import PublicOrderDocument from "../../../components/orders/PublicOrderDocument";
+
+export const prerender = false;
+Astro.response.headers.set("Cache-Control", "private, no-store, max-age=0");
+Astro.response.headers.set("Referrer-Policy", "no-referrer");
+const token = Astro.params.token ?? "";
+---
+<BaseLayout title="Invoice | Zụta" description="Secure vendor invoice on Zụta.">
+  <meta slot="head" name="referrer" content="no-referrer" />
+  <PublicOrderDocument kind="invoice" token={token} access="order-token" client:load />
+</BaseLayout>

@@ -1,0 +1,13 @@
+---
+import BaseLayout from "../../../layouts/BaseLayout.astro";
+import PublicOrderThankYou from "../../../components/orders/PublicOrderThankYou";
+
+export const prerender = false;
+Astro.response.headers.set("Cache-Control", "private, no-store, max-age=0");
+Astro.response.headers.set("Referrer-Policy", "no-referrer");
+const token = Astro.params.token ?? "";
+---
+<BaseLayout title="Thank you for your order | Zụta" description="Your secure order confirmation on Zụta.">
+  <meta slot="head" name="referrer" content="no-referrer" />
+  <PublicOrderThankYou token={token} client:load />
+</BaseLayout>

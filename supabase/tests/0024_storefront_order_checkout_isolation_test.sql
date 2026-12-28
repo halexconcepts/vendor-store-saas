@@ -90,7 +90,8 @@ select zuta_0024_test.assert(
 );
 select zuta_0024_test.assert(
   to_regprocedure('public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text)') is null
-  and to_regprocedure('public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid)') is not null
+  and to_regprocedure('public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid)') is null
+  and to_regprocedure('public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid,text,text)') is not null
   and to_regprocedure('public.transition_order_fulfillment(uuid,text,text,boolean)') is null
   and to_regprocedure('public.transition_order_status(uuid,uuid,text,text,boolean)') is not null
   and to_regprocedure('public.cancel_order(uuid,text)') is null
@@ -101,16 +102,17 @@ select zuta_0024_test.assert(
   and to_regprocedure('public.submit_order_payment_details(text,text,text,text)') is not null
   and to_regprocedure('public.manage_order_access_token(uuid,text)') is null
   and to_regprocedure('public.manage_order_access_token(uuid,uuid,text)') is not null
-  and to_regprocedure('public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text)') is not null,
+  and to_regprocedure('public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text)') is null
+  and to_regprocedure('public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text,text,text)') is not null,
   'Legacy Vendor-only Order overloads are replaced by exact-Storefront signatures'
 );
 select zuta_0024_test.assert(
-  has_function_privilege('authenticated', 'public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid)', 'EXECUTE')
-  and not has_function_privilege('anon', 'public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid)', 'EXECUTE')
-  and not has_function_privilege('service_role', 'public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid)', 'EXECUTE')
-  and has_function_privilege('service_role', 'public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text)', 'EXECUTE')
-  and not has_function_privilege('anon', 'public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text)', 'EXECUTE')
-  and not has_function_privilege('authenticated', 'public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text)', 'EXECUTE')
+  has_function_privilege('authenticated', 'public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid,text,text)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid,text,text)', 'EXECUTE')
+  and not has_function_privilege('service_role', 'public.create_vendor_order(uuid,text,jsonb,jsonb,uuid,jsonb,text,uuid,text,text)', 'EXECUTE')
+  and has_function_privilege('service_role', 'public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text,text,text)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text,text,text)', 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.create_public_storefront_order(uuid,jsonb,jsonb,uuid,jsonb,text,text,text)', 'EXECUTE')
   and has_function_privilege('service_role', 'public.submit_order_payment_details(text,text,text,text)', 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.submit_order_payment_details(text,text,text,text)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.submit_order_payment_details(text,text,text,text)', 'EXECUTE'),

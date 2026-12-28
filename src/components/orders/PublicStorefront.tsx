@@ -21,6 +21,17 @@ import {
   normalizeHexColor,
   publicSocialLinks,
 } from "../../lib/storefrontConfiguration";
+import {
+  checkoutDraftMatches,
+  clearPendingCheckout,
+  createPendingCheckout,
+  loadPendingCheckout,
+  normalizeCheckoutDraft,
+  orderJourneyPaths,
+  savePendingCheckout,
+  type CheckoutDraft,
+  type PendingCheckout,
+} from "../../lib/orderJourney";
 
 type Variant = {
   id: string;
@@ -39,6 +50,14 @@ type Method = { id: string; method_type: string; label: string; instructions: st
 type CartLine = { product_id: string; variant_id: string; quantity: number };
 type Props = { slug: string };
 const messageOf = (error: unknown) => error instanceof Error ? error.message : "We couldn't complete the request. Please try again.";
+
+function checkoutStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
 
 export default function PublicStorefront({ slug }: Props) {
   const [storefrontId, setStorefrontId] = useState("");
@@ -61,7 +80,7 @@ export default function PublicStorefront({ slug }: Props) {
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
   const [region, setRegion] = useState("");
-  const idempotencyKey = useRef<string | null>(null);
+  const pendingCheckoutRef = useRef<PendingCheckout | null>(null);
   const socialLinks = useMemo(() => settings ? publicSocialLinks(settings.social_links) : [], [settings]);
   const brandPrimary = normalizeHexColor(settings?.brand_primary_color);
   const brandAccent = normalizeHexColor(settings?.brand_accent_color) ?? brandPrimary;
@@ -115,6 +134,7 @@ export default function PublicStorefront({ slug }: Props) {
     setProducts([]);
     setMethods([]);
     setLines([]);
+    pendingCheckoutRef.current = null;
     void (async () => {
       const db = createSupabaseBrowserClient();
       const { data: storefrontData, error: storeError } = await db.rpc("get_public_storefront", { p_slug: slug });
@@ -156,11 +176,47 @@ export default function PublicStorefront({ slug }: Props) {
         setLoading(false);
         return;
       }
+      const publicProducts = (publicCatalog.products ?? []).filter((product) => product.product_type !== "digital");
+      const publicMethods = (methodResult.data ?? []) as unknown as Method[];
       setSettings(publicSettings);
-      setProducts((publicCatalog.products ?? []).filter((product) => product.product_type !== "digital"));
-      setMethods((methodResult.data ?? []) as unknown as Method[]);
-      setMethodId(methodResult.data?.[0]?.id ?? "");
+      setProducts(publicProducts);
+      setMethods(publicMethods);
+      setMethodId(publicMethods[0]?.id ?? "");
       setDelivery(defaultFulfillmentMethod(publicSettings) ?? "");
+
+      const storage = checkoutStorage();
+      const pending = loadPendingCheckout(storage, currentStorefrontId);
+      if (pending) {
+        const payload = pending.payload;
+        const productsByIdForRestore = new Map(publicProducts.map((product) => [product.id, product]));
+        const hasRepresentableDetails = payload.customer.note == null
+          && payload.delivery.recipient_name == null
+          && payload.delivery.recipient_phone == null
+          && payload.delivery.address_line2 == null
+          && payload.delivery.landmark == null
+          && payload.delivery.notes == null;
+        const canRestoreLines = payload.lines.every((line) => {
+          const product = productsByIdForRestore.get(line.product_id);
+          const variant = product?.product_variants.find((entry) => entry.id === line.variant_id);
+          return Boolean(variant && variant.is_active && !variant.deleted_at && variant.purchasable);
+        });
+        const canRestoreMethod = publicMethods.some((method) => method.id === payload.paymentMethodId)
+          && availableFulfillmentMethods(publicSettings).includes(payload.delivery.method);
+        if (hasRepresentableDetails && canRestoreLines && canRestoreMethod) {
+          pendingCheckoutRef.current = pending;
+          setCustomerName(payload.customer.name);
+          setPhone(payload.customer.phone ?? "");
+          setEmail(payload.customer.email ?? "");
+          setMethodId(payload.paymentMethodId);
+          setDelivery(payload.delivery.method);
+          setAddress(payload.delivery.address_line1 ?? "");
+          setCity(payload.delivery.city ?? "");
+          setRegion(payload.delivery.state ?? "");
+          setLines(payload.lines.map((line) => ({ ...line })));
+        } else {
+          clearPendingCheckout(storage, currentStorefrontId);
+        }
+      }
       setLoading(false);
     })();
     return () => { cancelled = true; };
@@ -187,8 +243,6 @@ export default function PublicStorefront({ slug }: Props) {
       return [...current, { product_id: product.id, variant_id: variant.id, quantity: 1 }];
     });
   };
-  const tokenLink = (kind: string, token: unknown) => typeof token === "string" ? `${window.location.origin}/${kind}/${encodeURIComponent(token)}` : "";
-
   const checkout = async (event: FormEvent) => {
     event.preventDefault();
     if (!delivery || availableMethods.length === 0) {
@@ -198,23 +252,59 @@ export default function PublicStorefront({ slug }: Props) {
     setBusy(true);
     setError("");
     try {
-      idempotencyKey.current ??= crypto.randomUUID();
+      const draft: CheckoutDraft | null = normalizeCheckoutDraft({
+        storefrontId,
+        paymentMethodId: methodId,
+        customer: {
+          name: customerName,
+          phone: phone.trim() || null,
+          email: email.trim() || null,
+          note: null,
+        },
+        delivery: {
+          method: delivery,
+          recipient_name: null,
+          recipient_phone: null,
+          address_line1: address.trim() || null,
+          address_line2: null,
+          city: city.trim() || null,
+          state: region.trim() || null,
+          landmark: null,
+          notes: null,
+        },
+        lines,
+      });
+      if (!draft) throw new Error("Please check your checkout details and try again.");
+      let pending = pendingCheckoutRef.current;
+      if (!pending || !checkoutDraftMatches(pending, draft)) {
+        pending = createPendingCheckout(draft);
+        pendingCheckoutRef.current = pending;
+      }
+      const storage = checkoutStorage();
+      savePendingCheckout(storage, pending);
       const response = await fetch("/api/orders/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          storefrontId,
-          paymentMethodId: methodId,
-          idempotencyKey: idempotencyKey.current,
-          customer: { name: customerName, phone: phone || null, email: email || null },
-          delivery: { method: delivery, address_line1: address || null, city: city || null, state: region || null },
-          lines,
+          storefrontId: pending.payload.storefrontId,
+          paymentMethodId: pending.payload.paymentMethodId,
+          idempotencyKey: pending.payload.idempotencyKey,
+          customer: pending.payload.customer,
+          delivery: pending.payload.delivery,
+          lines: pending.payload.lines,
+          orderAccessToken: pending.access.orderAccessToken,
+          invoiceAccessToken: pending.access.invoiceAccessToken,
         }),
       });
       const result = await response.json() as Record<string, unknown> & { error?: string };
       if (!response.ok) throw new Error(result.error || "We couldn't place this order.");
-      idempotencyKey.current = null;
+      const paths = orderJourneyPaths(pending.access.orderAccessToken);
+      if (!paths) throw new Error("We couldn't open your order confirmation. Please try again.");
+      clearPendingCheckout(storage, storefrontId);
+      pendingCheckoutRef.current = null;
+      setLines([]);
       setResult(result);
+      window.location.assign(paths.thankYou);
     } catch (caught) {
       setError(messageOf(caught));
     } finally {
@@ -224,7 +314,20 @@ export default function PublicStorefront({ slug }: Props) {
 
   if (loading) return <Card className="mx-auto mt-10 flex max-w-5xl items-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>Loading storefront…</Card>;
   if (!settings) return <Card className="mx-auto mt-10 max-w-2xl text-center"><AlertCircle className="mx-auto h-7 w-7 text-danger"/><h1 className="mt-3 text-xl font-bold text-brand-950">Storefront unavailable</h1><p className="mt-2 text-sm text-muted">{error || "This storefront is unavailable."}</p></Card>;
-  if (result) return <Card className="mx-auto mt-10 max-w-2xl space-y-4 text-center"><ShoppingBag className="mx-auto h-8 w-8 text-success"/><h1 className="text-2xl font-extrabold text-brand-950">Order received</h1><p className="text-sm text-muted">Order {String(result.order_number)} · {formatNairaFromKobo(Number(result.total_kobo))}</p><p className="text-sm text-muted">Copy these secure links now. Tokens are shown once.</p><div className="space-y-2 text-left text-sm">{[["Order details","order",result.order_access_token],["Invoice","invoice",result.invoice_access_token]].map(([label,kind,token])=>token?<p key={label} className="break-all"><strong>{label}:</strong> <a className="text-accent-700 underline" href={tokenLink(String(kind),token)}>{tokenLink(String(kind),token)}</a></p>:null)}</div></Card>;
+  if (result) {
+    const fallbackPaths = orderJourneyPaths(typeof result.order_access_token === "string" ? result.order_access_token : "");
+    return <Card className="mx-auto mt-10 max-w-2xl space-y-4 text-center">
+      <ShoppingBag className="mx-auto h-8 w-8 text-success" aria-hidden="true" />
+      <h1 className="text-2xl font-extrabold text-brand-950">Order received</h1>
+      <p className="text-sm text-muted">Order {String(result.order_number)} · {formatNairaFromKobo(Number(result.total_kobo))}</p>
+      <p className="text-sm text-muted">Copy these secure links now. Tokens are shown once.</p>
+      {fallbackPaths && <div className="space-y-2 text-left text-sm">
+        <p><strong>Order confirmation:</strong> <a className="break-all text-accent-700 underline" href={fallbackPaths.thankYou}>{fallbackPaths.thankYou}</a></p>
+        <p><strong>Order details:</strong> <a className="break-all text-accent-700 underline" href={fallbackPaths.order}>{fallbackPaths.order}</a></p>
+        <p><strong>Invoice:</strong> <a className="break-all text-accent-700 underline" href={fallbackPaths.invoice}>{fallbackPaths.invoice}</a></p>
+      </div>}
+    </Card>;
+  }
 
   return <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6" style={accentStyle} data-theme={settings.theme_key || "classic"}>
     <header className={`rounded-2xl px-5 py-8 sm:px-8 ${headerIsMinimal ? "border border-border" : ""}`} style={headerStyle}><p className="text-xs font-bold uppercase tracking-widest opacity-70">Online storefront</p><h1 className="mt-2 text-3xl font-extrabold">{storeName}</h1>{tagline&&<p className="mt-2 text-lg opacity-80">{tagline}</p>}{about&&<p className="mt-4 max-w-3xl text-sm leading-6 opacity-80">{about}</p>}</header>
