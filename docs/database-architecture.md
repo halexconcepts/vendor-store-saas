@@ -1,7 +1,7 @@
 # Zụta — Database Architecture
 
 > Architecture reference and approved database decisions
-> Status: Approved design, implemented incrementally by the immutable migrations recorded in `PROGRESS.md`; local history verified through Migration 0035
+> Status: Approved design, implemented incrementally by the immutable migrations recorded in `PROGRESS.md`; local history verified through Migration 0037
 > Database: Supabase PostgreSQL  
 > Runtime: Cloudflare Workers / Astro  
 > Currency default: Nigerian Naira (NGN)
@@ -93,7 +93,7 @@ Do not treat this file as evidence that a feature or migration has or has not be
 
 ## 3. Complete Table Inventory
 
-The initial architecture contains **34 tables**, grouped into seven domains.
+The initial architecture contains **34 tables**, grouped into seven domains. Later migrations add operational tables defined in their domain sections, including `platform_admin_bootstrap` and `order_payment_proofs`; the ordered migrations remain authoritative for the full current schema.
 
 ### 3.1 Identity, Tenancy, and Storefront (7 tables)
 
@@ -717,7 +717,7 @@ Audit trail for order and payment-status changes.
 
 ---
 
-### 3.5 Customer Order Payments (3 tables)
+### 3.5 Customer Order Payments (4 tables)
 
 > This domain records customers paying vendors. It is completely separate from platform subscription billing in Section 3.7. Paystack is not assumed to process these payments initially.
 
@@ -799,14 +799,46 @@ Immutable audit log for customer order payment actions.
 | `actor_type` | `text` | `vendor`, `system`, `customer` |
 | `actor_user_id` | `uuid` | Nullable; references `auth.users(id)` on delete set null |
 | `reference` | `text` | Optional payment reference |
-| `note` | `text` | Manual confirmation note/reference |
+| `note` | `text` | Manual confirmation note/reference or proof rejection reason |
+| `order_payment_proof_id` | `uuid` | Nullable; same-Storefront/Order/payment proof reference added by Migration 0036 |
 | `created_at` | `timestamptz` | Timestamp |
 
 - Composite FK `(vendor_id, storefront_id, order_id)` → `orders(vendor_id, storefront_id, id)` keeps event ownership Storefront- and tenant-consistent.
 - Composite FK `(vendor_id, storefront_id, order_id, order_payment_id)` → `order_payments(vendor_id, storefront_id, order_id, id)` prevents attaching an event to a payment attempt from a different order, Storefront, or tenant.
+- Composite FK `(vendor_id, storefront_id, order_id, order_payment_id, order_payment_proof_id)` → `order_payment_proofs` links proof submission/rejection events without allowing a cross-Order, cross-payment, or cross-tenant proof association.
 - This table satisfies the requirement to record actor, timestamp, previous state, new state, and payment method for manual confirmations.
 - Insert-only; no direct authenticated writes.
 - Manual confirmation also writes a matching payment-status entry in `order_status_history`.
+
+##### Payment proofs (Migration 0036)
+
+`order_payment_proofs` stores metadata for Bank Transfer proofs uploaded to private Cloudflare R2 storage.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | Proof ID; also used to generate the private object key |
+| `vendor_id` / `storefront_id` / `order_id` / `order_payment_id` | `uuid` | Required tenant, Storefront, Order, and payment-attempt ownership |
+| `object_key` | `text` generated stored | `payment-proofs/<vendor>/<storefront>/<order>/<payment>/<proof>`; unique |
+| `original_filename` | `text` | Trimmed basename, 1–180 chars, no path separators or control characters |
+| `content_type` | `text` | One of `image/jpeg`, `image/png`, `image/webp`, `application/pdf` |
+| `size_bytes` | `integer` | 1 byte–5 MB (5,242,880 bytes) |
+| `storage_reservation_id` | `uuid` | Unique same-Vendor reservation in `vendor_storage_upload_reservations` |
+| `status` | `text` | `pending`, `uploaded`, `superseded`, `rejected`, or `failed` |
+| `uploaded_at` / `superseded_at` / `rejected_at` | `timestamptz` | State timestamps constrained by the status check |
+| `rejected_by_user_id` | `uuid` | Auth user who rejected the proof; set null if user unavailable |
+| `rejection_reason` | `text` | Present only for `rejected`; 1–500 trimmed chars |
+| `created_at` / `updated_at` | `timestamptz` | Standard timestamps |
+
+- Same-Storefront composite FKs bind each proof to `storefronts`, `orders`, and `order_payments`; the proof identity is unique on `(vendor_id, storefront_id, order_id, order_payment_id, id)`. A partial unique index permits at most one `uploaded` proof per payment attempt; older uploads become `superseded` during finalization.
+- A proof starts `pending`, becomes `uploaded` only after storage finalization, and can become `superseded` by a newer upload, `rejected` with audit data, or `failed` if upload/finalization is cancelled. Lifecycle timestamps/actor/reason are enforced by `order_payment_proofs_state_check`.
+- RLS is enabled. Authenticated users may `SELECT` only rows for a Storefront where they have `orders:manage`; browser roles have no direct insert/update/delete grants. `service_role` has table privileges, and proof state changes occur through the service-only RPCs below. Ownership/access/financial-scope trigger guards reject cross-Storefront or reassigned Order/payment ownership.
+- `reserve_order_payment_proof(p_access_token, p_client_ip, p_file_name, p_content_type, p_size_bytes)` (service-role only) hashes the token, applies the shared token/client/window submission limit, locks the active token's unpaid, non-cancelled Order and current Bank Transfer attempt, reserves Vendor storage, and inserts a `pending` proof with the database-generated key. It returns only proof ID, object key, and maximum bytes.
+- `finalize_order_payment_proof(p_proof_id, p_access_token, p_reference, p_note)` (service-role only) locks the token's Order/payment, idempotently returns for an already `uploaded` proof, supersedes any prior uploaded proof, marks the new proof `uploaded`, completes the Vendor storage reservation, updates the current attempt to `awaiting_confirmation` with the required reference, sets Order `payment_status` from `unpaid` to `pending_confirmation`, and writes audited payment events/history. It never changes `order_status`.
+- `cancel_order_payment_proof(p_proof_id, p_access_token)` (service-role only) marks a `pending` proof `failed` and cancels its storage reservation; it is idempotent for an already `failed` proof. Orphan R2 object cleanup after an upload succeeds but finalization fails is not implemented by Migration 0036 and remains an approved-cleanup dependency.
+- `reject_order_payment(p_storefront_id, p_order_id, p_reason)` (authenticated, requires `payments:confirm`) rejects a pending confirmation, marks the current uploaded proof `rejected` with the actor/timestamp/reason, resets the current attempt to `pending` and Order `payment_status` to `unpaid`, and writes payment event/payment-status history. It leaves `order_status` unchanged and allows a later replacement proof upload. The reason is required and limited to 500 characters.
+- `submit_order_payment_details(...)` (service-role only) is limited to `custom_instructions`; Bank Transfer submissions must use the proof reserve/finalize flow. It records reference/note and moves an eligible target to `pending_confirmation` without confirming payment.
+- `get_public_order(p_token)` includes `payment_proof_status` for the latest proof of the current attempt and the latest `payment_rejection_reason` for a rejected proof. It exposes no object key, filename, user ID, or private storage metadata. The worker's authenticated proof route reads metadata through RLS and streams the private R2 object; no public R2 URL is created.
+- Migration 0037 fixed `app_private.guard_order_financial_scope()` so only event/proof tables access `NEW.order_payment_id`; Orders, items, invoices, receipts, and methods without that column continue through the same guard without triggering a missing-record-field error.
 
 ---
 
@@ -1013,7 +1045,7 @@ Migrations 0031–0034 are the current physical schema and authorization referen
 - `public.admin_set_vendor_entitlement_override` grants or revokes time-bounded Vendor overrides; `public.admin_set_global_entitlement` changes global controls. Both are authenticated Super Admin RPCs and are actor-audited. Effective precedence remains plan → active global controls → active Vendor overrides. A missing Storefront limit still resolves to exactly one; an explicit configured zero remains zero.
 - Product limits are checked by a `products` trigger while holding the Vendor row lock. It counts non-archived Vendor products across Storefronts, and blocks inserts or restoring archived products over a configured `products` limit. Team limits are checked by a `vendor_members` trigger under the Vendor lock; active and invited non-owner seats count toward `team_members`. Lowering a configured limit preserves existing rows and blocks additional seats/products until usage fits. A missing optional limit is not inferred or seeded.
 - Migration 0032 adds `app_private.assert_vendor_feature_enabled`. Product creation/archive restoration, new or reactivated team seats, and service-only storage reservations reject an explicitly disabled `catalogue`, `team`, or `storage` feature. A missing feature key remains unconfigured and does not disable legacy Vendors. Existing rows and in-flight storage reservations are not removed when a feature is disabled.
-- Storage limits use `limits.storage_bytes`. Service-role-only `reserve_vendor_storage_upload`, `complete_vendor_storage_upload`, and `cancel_vendor_storage_upload` maintain a private reservation/object-size ledger and check quota under a Vendor lock before a future R2 upload. Browser roles cannot read or write this ledger. The Worker/R2 upload path does not yet call these functions, R2 is not configured, and no cleanup/delete operation is provided by this migration. Storage quota accounting becomes operational only with the verified R2 upload and cleanup workflow.
+- Storage limits use `limits.storage_bytes`. Service-role-only `reserve_vendor_storage_upload`, `complete_vendor_storage_upload`, and `cancel_vendor_storage_upload` maintain a private reservation/object-size ledger and check quota under a Vendor lock. Browser roles cannot read or write this ledger. Migration 0036's payment-proof reserve/finalize/cancel RPCs integrate with these functions; product image uploads do not yet, the production R2 bucket/credentials are not provisioned, and no cleanup/delete operation is provided. Storage quota accounting becomes operational for payment proofs only after the verified deployed R2 upload workflow; safe orphan cleanup remains outstanding.
 - Migration 0031 preserves all existing subscription rows and has no data-seeding statements. The rollback-only regression suite exercises plan lifecycle, trusted role checks, trial/complimentary expiry, global and Vendor overrides, product/team/storage capacity, audit, and the one-active-Storefront invariant. The Super Admin UI and secure claim-provisioning Worker endpoint are application-layer integrations over these existing database policies and RPCs; no database schema change was needed for the control centre.
 - Migration 0033 adds `platform_admin_bootstrap`, a singleton RLS-protected reservation row accessible only to `service_role`. `reserve_platform_admin_bootstrap` refuses if any trusted Super Admin exists and atomically reserves the first target; a pending reservation can be resumed only for that same Auth user. `complete_platform_admin_bootstrap` verifies the Auth user’s trusted `raw_app_meta_data` before recording completion. Both fixed-search-path RPCs are unavailable to browser roles. Migration 0034 updates the current-Auth role helper without changing subscription rows, plan data, or the one-active-Storefront constraint.
 - `scripts/bootstrap-first-super-admin.mjs` is the one-time operator path: a pre-existing Auth user ID, Supabase URL, and service-role key are supplied through a trusted environment; values are not arguments or printed. It reserves, updates only `app_metadata.platform_role`, verifies the Auth response, and finalizes. Run only after migrations 0033–0034 are deployed to that target. A failed pending operation may be retried only for the same user. First-admin bootstrap has not been run against a real user.
@@ -1219,14 +1251,14 @@ Notes:
 | Status | Meaning |
 |---|---|
 | `unpaid` | No full payment has been confirmed; Order may be pending or in any Order status (especially COD) |
-| `pending_confirmation` | An unpaid attempt has a submitted reference/details awaiting Vendor verification; not yet paid |
+| `pending_confirmation` | An unpaid attempt has a submitted payment proof and reference (Bank Transfer) or submitted details (custom instructions) awaiting Vendor verification; not yet paid |
 | `paid` | Full payment has been confirmed; stock deducted and receipt issued |
 
 ```mermaid
 stateDiagram-v2
   [*] --> unpaid
-  unpaid --> pending_confirmation: customer details submitted for verification
-  pending_confirmation --> unpaid: attempt replaced, Order cancelled, or reservation expired before payment
+  unpaid --> pending_confirmation: customer proof/reference or details submitted
+  pending_confirmation --> unpaid: proof/details rejected, attempt replaced, Order cancelled, or reservation expired
   unpaid --> paid: Vendor manual confirmation or COD cash collected
   pending_confirmation --> paid: Vendor confirms payment
   paid --> [*]
@@ -1244,7 +1276,8 @@ stateDiagram-v2
   pending --> awaiting_confirmation: customer submits transfer reference/proof
   pending --> confirmed: COD cash collected or immediate manual confirmation
   awaiting_confirmation --> confirmed: vendor manual confirmation or verified gateway
-  awaiting_confirmation --> failed: invalid or rejected payment
+  awaiting_confirmation --> pending: vendor rejects proof or submitted details
+  awaiting_confirmation --> failed: abandoned or otherwise failed attempt
   pending --> failed: abandoned or failed attempt
   awaiting_confirmation --> cancelled: order cancelled, expired, or attempt replaced
   pending --> cancelled: order cancelled, expired, or attempt replaced
@@ -1262,9 +1295,9 @@ Attempt replacement and snapshot rules:
 
 Offline, WhatsApp, and future gateway behavior:
 
-- **Bank Transfer (pay-before-processing by default):** Order is created `pending`/`unpaid` with stock reserved and bank instructions/public-config snapshot. Customer pays externally (often sending details via WhatsApp or the public Order link). Vendor records/confirms payment using `confirm_order_payment`. The function records audit events, sets `payment_status = 'paid'`, deducts reserved stock, updates the invoice, and creates one receipt. `order_status` remains `pending`; the Vendor then calls `transition_order_status(..., 'start_processing', ...)` (now allowed because paid) to begin processing. If the Vendor wants to start before payment is confirmed, they must use `transition_order_status` with `p_unpaid_override = true`, the `orders:fulfill_unpaid` Vendor permission, and an audited reason. The processing Order's reservation is then protected from expiry until paid or cancelled. Once the expiry job has cancelled the Order and released stock, later payment confirmation is rejected; the Vendor must create a new Order or refund outside the system.
+- **Bank Transfer (pay-before-processing by default):** Order is created `pending`/`unpaid` with stock reserved and bank instructions/public-config snapshot. Customer pays externally and submits a proof of payment (JPG/PNG/WebP/PDF up to 5 MB) plus transfer reference through the public Order link: `POST /api/orders/payment-proofs` reserves a proof, uploads to private R2 after server-side validation, and finalizes it atomically with the proof/reference metadata. The customer may replace a proof while the Order is unpaid/pending confirmation and upload again after a Vendor rejection. Vendor reviews proof history, opens/downloads the proof through an authenticated Storefront-authorized route, and either confirms payment or rejects with a required reason; rejection resets only payment state to `unpaid` and leaves `order_status` unchanged. Vendor records/confirms payment using `confirm_order_payment`. The function records audit events, sets `payment_status = 'paid'`, deducts reserved stock, updates the invoice, and creates one receipt. `order_status` remains `pending`; the Vendor then calls `transition_order_status(..., 'start_processing', ...)` (now allowed because paid) to begin processing. If the Vendor wants to start before payment is confirmed, they must use `transition_order_status` with `p_unpaid_override = true`, the `orders:fulfill_unpaid` Vendor permission, and an audited reason. The processing Order's reservation is then protected from expiry until paid or cancelled. Once the expiry job has cancelled the Order and released stock, later payment confirmation is rejected; the Vendor must create a new Order or refund outside the system. Manually/WhatsApp-created offline Bank Transfer Orders can still be confirmed directly by an authorized Vendor; proof upload is mandatory for the public Bank Transfer checkout/proof flow.
 - **Cash on Delivery:** Order is created `pending`/`unpaid` with stock reserved and `allow_unpaid_fulfillment = true` on the authoritative Order snapshot. Vendor starts processing through `transition_order_status` (`start_processing`) even though payment is unpaid. `reservation_expires_at` is cleared and the reservation remains protected while the Order moves through `processing -> on_hold -> processing -> completed`, still `unpaid`. When cash is collected (at delivery or whenever received), Vendor calls `confirm_order_payment`. The system derives the method from the locked current attempt, records the Vendor's cash-receipt attestation (actor, timestamp, new status, and optional note/reference), deducts the still-reserved stock exactly once, creates the receipt exactly once, and sets `payment_status = 'paid'`; `order_status` stays where it is (for example, `completed` remains `completed`).
-- **Custom instructions:** Treated like Bank Transfer for processing gating. Payment is completed externally and confirmed manually. If the Vendor explicitly chooses to process before payment, only the authorized unpaid-override path is allowed.
+- **Custom instructions:** Treated like Bank Transfer for processing gating. Payment is completed externally; customers submit reference/details through `/api/orders/payment-details` (`submit_order_payment_details`) without a proof file, and Vendor confirms manually. If the Vendor explicitly chooses to process before payment, only the authorized unpaid-override path is allowed.
 - **Future online gateway:** The current `order_payments` row would become a provider-backed attempt. A server-verified webhook invokes shared finalization to mark payment confirmed and perform stock/receipt effects. The Order remains `pending` until the Vendor starts processing, and paid-before-processing gating applies. No customer Order is assumed to use Zụta's Paystack account.
 - **Cash already collected on a WhatsApp/manual Order:** `create_manual_order_with_payment` performs Order creation, reservation, current payment creation/confirmation, stock deduction, and receipt creation in one atomic transaction; the Order remains `pending`/`paid` until the Vendor starts processing.
 
@@ -1402,6 +1435,7 @@ Authoritative roles:
 | `vendor_payment_methods` | **None** on the base table; safe `storefront_payment_methods_public` view only | Select via Storefront `orders:manage` or `payment_methods:manage`; **no direct writes** (RPC only) | Public view exposes explicit customer-facing columns only; `requires_confirmation` and unpaid-fulfilment flags never public; DB check limits `allow_unpaid_fulfillment` to COD |
 | `order_payments` | **None** | Select via Storefront `orders:manage` policy | No direct writes; payment functions only |
 | `order_payment_events` | **None** | Select via Storefront `orders:manage` policy | Insert-only via functions |
+| `order_payment_proofs` | **None** | Select only via Storefront `orders:manage` policy | No direct browser writes; metadata/state via service-only proof RPCs and authenticated `reject_order_payment`; R2 objects are private |
 | `invoices` | **None** (hashed-token RPC only) | Select via Storefront `orders:manage` policy | No direct writes; function manages tokens |
 | `receipts` | **None** (hashed-token RPC only) | Select via Storefront `orders:manage` policy | No direct writes |
 | `paystack_customers` | None | Select own vendor billing mapping | Service writes only |
@@ -1421,13 +1455,14 @@ Authoritative roles:
 - Hidden/archived products, draft products, unpublished storefronts, and suspended vendors are excluded by RLS, view/function predicates, and server validation.
 - A dedicated `storefront_payment_methods_public` view exposes only active customer-facing columns (`id`, `vendor_id`, `storefront_id`, `method_type`, `label`, `instructions`, `public_config`) for active Vendors with published Storefronts. `public_config` is projected to bank name/account name/account number for bank transfer and `{}` for other methods. The view is defined with a privileged owner and `security_invoker`/barrier protections as migrated; direct `anon` access to `vendor_payment_methods` is revoked. It never exposes `is_active`, `requires_confirmation`, `allow_unpaid_fulfillment`, or other internal controls.
 - Public availability and payment-method views/functions do not accept tenant or quantity filters from clients and are subject to edge rate limiting.
+- Public Order-token reads never expose payment-proof object keys, filenames, actors, or files. `get_public_order` returns only `payment_proof_status` and the latest rejected proof's `payment_rejection_reason` for the current attempt; proof files require an authenticated Vendor session through the RLS-scoped Worker route.
 
 ### 6.4 Protected Writes and Column Rules
 
-- Authenticated clients never directly write orders, order items, order payments, payment events, `vendor_payment_methods`, invoice/receipt token fields, inventory quantities, inventory movements, subscription records, or webhook events.
+- Authenticated clients never directly write orders, order items, order payments, payment events, payment proofs, `vendor_payment_methods`, invoice/receipt token fields, inventory quantities, inventory movements, subscription records, or webhook events.
 - `vendor_payment_methods` inserts/updates/deactivations go through vendor-authorized RPCs; direct write privileges and write policies are omitted. The database checks `allow_unpaid_fulfillment = false OR method_type = 'cash_on_delivery'` on `vendor_payment_methods` and `orders` (`payment_method_type_snapshot = 'cash_on_delivery'`), so direct or RPC attempts cannot enable unpaid fulfillment for bank transfer, custom instructions, or future gateways. `order_payments` has no `allow_unpaid_fulfillment` column; the current attempt's `method_type` must match the Order snapshot.
 - Order and current-attempt payment-method snapshots are written only by checkout/manual-order creation and the restricted `replace_order_payment_attempt` function. Replacement is rejected once the Order leaves `pending`, is paid, or is cancelled. Storefront ownership triggers reject reassigning `vendor_id`/`storefront_id`, and child rows must reference an existing same-Vendor/same-Storefront Order (and payment attempt for events).
-- Every order-domain table (`orders`, `order_items`, `order_status_history`, `order_payments`, `order_payment_events`, `invoices`, `receipts`, `vendor_payment_methods`) must have a non-null `storefront_id` belonging to the same Vendor. `app_private.enforce_storefront_access()` and `app_private.guard_order_financial_scope()` reject missing, deleted, or cross-Storefront references on insert/update; clients with a single Storefront assignment cannot read or mutate another Storefront's Orders.
+- Every order-domain table (`orders`, `order_items`, `order_status_history`, `order_payments`, `order_payment_events`, `order_payment_proofs`, `invoices`, `receipts`, `vendor_payment_methods`) must have a non-null `storefront_id` belonging to the same Vendor. `app_private.enforce_storefront_access()` and `app_private.guard_order_financial_scope()` reject missing, deleted, or cross-Storefront references on insert/update; clients with a single Storefront assignment cannot read or mutate another Storefront's Orders. Migration 0037 limits the financial-scope trigger's `order_payment_id` checks to event/proof tables and prevents reassigning that payment reference on update.
 - Vendor ownership, vendor status, and billing fields are not directly updatable. RPCs whitelist allowed fields and verify roles.
 - `vendor_id` on tenant rows is immutable after creation; triggers reject attempts to change tenant ownership.
 - `change_storefront_slug` validates format and reserved slugs, locks the storefront row, inserts the previous slug into `reserved_slugs` permanently, updates the slug, and writes audit metadata.
@@ -1439,10 +1474,13 @@ Authoritative roles:
 - Invoice/receipt tokens are generated with at least 256 bits of cryptographic randomness, base64url encoded.
 - Only the SHA-256 hex hash is stored. Raw tokens are returned once at creation/rotation and never logged.
 - Order-access tokens for customer payment-proof submission use the same high-entropy/hash-only pattern (`orders.order_access_token_hash`, expiry, revocation, rotation fields). The raw token is generated as 64 hex characters (256 bits), returned once, and never stored or logged.
-- The Cloudflare API endpoint (`/api/orders/payment-details`) validates token format, request size/length, and passes the raw token only over the server-side `service_role` connection to `submit_order_payment_details(p_access_token, p_reference, p_note, p_client_ip)`. That service-role-only function hashes the token internally, stores only hashes, validates expiry/revocation, Order state, current payment attempt, method eligibility (`bank_transfer`/`custom_instructions`), and rate limits by token/client hash. There is no `anon` or `authenticated` execute grant for that function. Public Order/invoice/receipt reads use the separate `get_public_order`/`get_public_invoice`/`get_public_receipt` RPCs, which hash the supplied token internally and are granted to `anon`/`authenticated`.
+- The Cloudflare custom-instruction endpoint (`/api/orders/payment-details`) validates token format, request size/length, and passes the raw token only over the server-side `service_role` connection to `submit_order_payment_details(p_access_token, p_reference, p_note, p_client_ip)`. That service-role-only function is now restricted to `custom_instructions`; it hashes the token internally, stores only hashes, validates expiry/revocation, Order state, current payment attempt, and rate limits by token/client hash. There is no `anon` or `authenticated` execute grant for that function.
+- The Bank Transfer proof endpoint (`POST /api/orders/payment-proofs`) accepts multipart token, file, required reference, optional note, and client IP; enforces a capped request-body read, MIME/content validation and 5 MB file limit, then uses `service_role` RPCs `reserve_order_payment_proof`, `finalize_order_payment_proof`, and `cancel_order_payment_proof` around private R2 upload. The raw token is hashed inside PostgreSQL and is never stored or logged. Proof submissions share the token/client/10-minute rate limit (eight attempts) and fail closed when R2 binding/service-role/URL configuration is missing.
+- Authenticated proof retrieval (`GET /api/orders/payment-proofs/[id]`) requires a bearer session; it loads proof metadata through user-scoped RLS (Storefront `orders:manage`), fetches the private R2 object, and serves only `uploaded`, `rejected`, or `superseded` proofs with `private, no-store`, no-referrer, nosniff, same-origin resource policy, sandbox CSP, and safe attachment disposition. There is no public proof URL or anonymous base-table read.
+- Public Order/invoice/receipt reads use the separate `get_public_order`/`get_public_invoice`/`get_public_receipt` RPCs, which hash the supplied token internally and are granted to `anon`/`authenticated`. `get_public_order` adds only proof status and last rejection reason, never proof keys/files or rejection actor IDs.
 - Tokens should be sent in URLs with `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on public document responses.
-- Public lookup functions return only the limited invoice/receipt snapshot, not internal notes, vendor private data, token hashes, or other tenant records.
-- Rate limiting can be applied at the Worker/edge layer for public token endpoints, including order payment-proof submission.
+- Public lookup functions return only the limited invoice/receipt/Order snapshot, not internal notes, vendor private data, token hashes, or other tenant records.
+- Rate limiting can be applied at the Worker/edge layer for public token endpoints in addition to the database token/client/window limit for payment submissions.
 
 ---
 
@@ -1460,8 +1498,8 @@ Explicit function-execute grant model:
 | Function class | Execute roles |
 |---|---|
 | Safe public storefront functions (`get_public_storefront`, `get_public_storefront_settings`, `get_public_storefront_catalog`, `get_storefront_variant_availability`, public `get_public_order`/`get_public_invoice`/`get_public_receipt` token lookups) | `anon`, `authenticated` |
-| Vendor-authenticated RPCs (`create_vendor_order`, `create_manual_order_with_payment`, `transition_order_status`, `confirm_order_payment`, `cancel_order`, `replace_order_payment_attempt`, `restore_returned_order_stock`, `save_vendor_payment_method`, `expire_vendor_order_reservations`, `manage_order_access_token`, `manage_document_token`, etc.) | `authenticated` (function must still verify `auth.uid()` membership/Storefront permission); `service_role` only where explicitly granted |
-| Storefront checkout and payment-proof submission (`create_public_storefront_order`, `submit_order_payment_details`) | `service_role` only; never `anon`/`authenticated` |
+| Vendor-authenticated RPCs (`create_vendor_order`, `create_manual_order_with_payment`, `transition_order_status`, `confirm_order_payment`, `cancel_order`, `replace_order_payment_attempt`, `reject_order_payment`, `restore_returned_order_stock`, `save_vendor_payment_method`, `expire_vendor_order_reservations`, `manage_order_access_token`, `manage_document_token`, etc.) | `authenticated` (function must still verify `auth.uid()` membership/Storefront permission); `service_role` only where explicitly granted. `reject_order_payment` requires Storefront `payments:confirm`. |
+| Storefront checkout and payment submission (`create_public_storefront_order`, `submit_order_payment_details`, `reserve_order_payment_proof`, `finalize_order_payment_proof`, `cancel_order_payment_proof`) | `service_role` only; never `anon`/`authenticated` |
 | `expire_vendor_order_reservations` | `authenticated` (requires active Storefront + `orders:manage` when `auth.uid()` is present) and `service_role`; with no auth context the function acts as system identity |
 | `cancel_order` | `authenticated` (requires Storefront `orders:manage`) and `service_role`; with no auth context it is the system/expiry path |
 | `storefront_payment_methods_public` | `SELECT` granted to `anon`/`authenticated`/`service_role`; base table `vendor_payment_methods` has no `anon` grant |
@@ -1689,15 +1727,17 @@ Every foreign key column should be indexed, with composite indexes beginning wit
 
 ### 9.4 Content and File Uploads
 
-- R2 uploads are validated server-side for allowed MIME types, file size, and image dimensions. Only keys and metadata are stored in the database.
+- R2 uploads are validated server-side for allowed MIME types and file size. Payment proofs further validate file signatures for JPEG/PNG/WebP/PDF, enforce a 5 MB file and capped multipart request limit, and store only metadata/keys in PostgreSQL under the generated `payment-proofs/<vendor>/<storefront>/<order>/<payment>/<proof>` key.
+- Payment proof objects belong in the private `PAYMENT_PROOFS` R2 binding (`zuta-payment-proofs` bucket resource); no public bucket URL is used. Upload reserves Vendor storage, uploads to R2, then finalizes metadata; a failed upload/finalization cancels the reservation and marks the proof failed, but R2 object deletion/orphan cleanup is not yet implemented and requires an approved safe cleanup design.
+- Product image uploads are not yet integrated with the storage reservation ledger; image dimensions and safe cleanup remain implementation prerequisites. Only keys and metadata are stored in the database.
 - Product descriptions, storefront text, policies, and payment instructions are sanitized/escaped at render time; do not trust raw HTML.
-- File uploads must not overwrite another tenant's object keys; object key paths include tenant/resource identifiers and authorization is checked before issuing upload/delete operations.
+- File uploads must not overwrite another tenant's object keys; object key paths include tenant/resource identifiers and authorization is checked before issuing upload/delete operations. Payment proof retrieval requires an authenticated Storefront `orders:manage` session and never accepts a caller-supplied object key.
 - Alt text and notes have reasonable length checks.
 
 ### 9.5 Public Token and Privacy Controls
 
 - Public invoice/receipt access uses high-entropy tokens stored only as SHA-256 hashes, with optional expiry/revocation and limited returned fields.
-- Order-access tokens for payment-proof links use the same SHA-256-hash-only storage, expiry/revocation/rotation, no-referrer/no-store headers, and are validated inside the service-role-only submission RPC after receipt from the server API endpoint.
+- Order-access tokens for payment-proof submission use the same SHA-256-hash-only storage, expiry/revocation/rotation, no-referrer/no-store headers, and are validated inside the service-role-only reserve/finalize/cancel proof RPCs after receipt from the server API endpoint. Proof bytes are served only through an authenticated, RLS-scoped endpoint, never by token alone.
 - Public payment-method reads use explicit safe columns from `storefront_payment_methods_public`; `is_active`, `requires_confirmation`, `allow_unpaid_fulfillment`, and non-bank config values are never exposed.
 - Rate-limit public token endpoints and avoid logging raw tokens in URLs or application logs.
 - Customer data is tenant-scoped; vendors cannot query another vendor's customers or orders.
@@ -1706,7 +1746,7 @@ Every foreign key column should be indexed, with composite indexes beginning wit
 
 ### 9.6 Database Function Hardening
 
-- Revoke default execute on internal functions from `PUBLIC`, `anon`, and `authenticated`; grant only intended RPCs to the correct roles per the Section 7 grant matrix. `submit_order_payment_details` and `create_public_storefront_order` are `service_role`-only; internal stock/stock-helper and trigger-guard functions are not directly executable by `anon`/`authenticated`.
+- Revoke default execute on internal functions from `PUBLIC`, `anon`, and `authenticated`; grant only intended RPCs to the correct roles per the Section 7 grant matrix. `create_public_storefront_order`, `submit_order_payment_details`, and `reserve_order_payment_proof`/`finalize_order_payment_proof`/`cancel_order_payment_proof` are `service_role`-only; internal stock/stock-helper and trigger-guard functions are not directly executable by `anon`/`authenticated`. `reject_order_payment` is authenticated-only and must validate `payments:confirm` and Storefront scope.
 - Fix `search_path` and qualify objects inside `SECURITY DEFINER` functions. Public availability and payment-method access must use explicit predicates/column lists and never expose private inventory quantities or non-public configuration.
 - Validate all IDs, lengths, enum-like values, current-attempt status, snapshot matching, and tenant ownership inside functions; do not rely only on UI validation.
 - Keep audit/ledger tables append-only through revoking update/delete privileges and using functions for writes.

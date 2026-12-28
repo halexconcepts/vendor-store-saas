@@ -9,6 +9,7 @@ export default defineConfig({
 		entrypoint,
 		env: {
 			ASSETS: bindings.assets(),
+			PAYMENT_PROOFS: bindings.r2({ name: "zuta-payment-proofs" }),
 		},
 		observability: {
 			enabled: true,

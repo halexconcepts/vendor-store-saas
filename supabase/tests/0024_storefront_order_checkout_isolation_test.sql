@@ -772,6 +772,8 @@ declare
   v_key text := 'm24-public-' || gen_random_uuid()::text;
   v_result jsonb;
   v_repeat jsonb;
+  v_proof jsonb;
+  v_proof_id uuid;
   v_order uuid;
   v_order_token text;
   v_invoice_token text;
@@ -818,24 +820,41 @@ begin
     'public Order and invoice tokens return snapshot-scoped data including payment method type'
   );
 
-  v_result := public.submit_order_payment_details(v_order_token, 'TRF-PUBLIC-24', 'Transfer sent from mobile', '');
+  perform zuta_0024_test.expect_error('bank transfer cannot bypass proof upload through text payment details', format(
+    'select public.submit_order_payment_details(%L,%L,%L,%L)',
+    v_order_token, 'TRF-PUBLIC-24', 'Transfer sent from mobile', ''
+  ));
+  v_proof := public.reserve_order_payment_proof(v_order_token, '', 'receipt.png', 'image/png', 2048);
+  v_proof_id := (v_proof ->> 'proof_id')::uuid;
+  perform zuta_0024_test.assert(
+    (v_proof ->> 'object_key') like 'payment-proofs/%'
+    and (select status = 'pending' and order_payment_id = (
+        select id from public.order_payments where order_id = v_order and is_current)
+      from public.order_payment_proofs where id = v_proof_id)
+    and (select order_status = 'pending' and payment_status = 'unpaid' from public.orders where id = v_order),
+    'bank transfer proof reservation stays private and does not mark the Order paid or submitted'
+  );
+  v_result := public.finalize_order_payment_proof(v_proof_id, v_order_token, 'TRF-PUBLIC-24', 'Transfer sent from mobile');
   perform zuta_0024_test.assert(
     (v_result ->> 'submitted')::boolean
-    and (v_result ->> 'already_pending')::boolean is false
+    and (v_result ->> 'already_uploaded')::boolean is false
     and (select order_status = 'pending' and payment_status = 'pending_confirmation' from public.orders where id = v_order)
     and (select status = 'awaiting_confirmation' and reference = 'TRF-PUBLIC-24' and storefront_id = v_s1
-      from public.order_payments where order_id = v_order and is_current),
+      from public.order_payments where order_id = v_order and is_current)
+    and (select status = 'uploaded' from public.order_payment_proofs where id = v_proof_id),
     'payment proof submission accepts an empty client IP and enters pending_confirmation without changing Order status'
   );
-  v_result := public.submit_order_payment_details(v_order_token, 'TRF-PUBLIC-24', 'Transfer sent again', '');
+  v_result := public.finalize_order_payment_proof(v_proof_id, v_order_token, 'TRF-PUBLIC-24', 'Transfer sent again');
   perform zuta_0024_test.assert(
-    (v_result ->> 'already_pending')::boolean
-    and (select payment_status = 'pending_confirmation' and order_status = 'pending' from public.orders where id = v_order),
+    (v_result ->> 'already_uploaded')::boolean
+    and (select payment_status = 'pending_confirmation' and order_status = 'pending' from public.orders where id = v_order)
+    and (select count(*) = 1 from public.order_payment_proofs where id = v_proof_id and status = 'uploaded'),
     'repeat payment proof submission remains idempotent while awaiting vendor confirmation'
   );
   perform zuta_0024_test.assert(
     public.get_public_order(v_order_token) ->> 'payment_status' = 'pending_confirmation'
-    and public.get_public_order(v_order_token) ->> 'order_status' = 'pending',
+    and public.get_public_order(v_order_token) ->> 'order_status' = 'pending'
+    and public.get_public_order(v_order_token) ->> 'payment_proof_status' = 'uploaded',
     'public Order snapshot exposes independent payment and Order statuses'
   );
 

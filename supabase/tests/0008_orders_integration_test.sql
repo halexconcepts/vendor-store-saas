@@ -37,7 +37,7 @@ begin
   update public.inventory_items set quantity_on_hand=10 where variant_id=a;
   update public.inventory_items set quantity_on_hand=10 where variant_id=b;
   insert into public.vendor_payment_methods(id,vendor_id,storefront_id,method_type,label,instructions,allow_unpaid_fulfillment)
-    values(m,v,s,'bank_transfer','Bank transfer','Use the configured bank details',false);
+    values(m,v,s,'custom_instructions','Bank transfer','Use the configured bank details',false);
   insert into public.vendor_payment_methods(vendor_id,storefront_id,method_type,label)
     values(v2,s2,'bank_transfer','Other tenant transfer');
   perform set_config('request.jwt.claim.sub',u::text,true);
