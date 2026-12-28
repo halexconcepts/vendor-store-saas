@@ -24,6 +24,7 @@ import {
   mergeSocialLinks,
   parseOptionalHexColor,
   parseStorefrontSettingsRow,
+  storefrontSettingsReadError,
 } from "../../lib/storefrontConfiguration";
 
 type StorefrontManagerProps = {
@@ -163,12 +164,12 @@ export default function StorefrontManager({
         .maybeSingle();
       if (cancelled) return;
       if (queryError) {
-        setError("We couldn't load this Storefront's delivery and pickup settings.");
+        setError(storefrontSettingsReadError(queryError, data));
         return;
       }
       const parsed = parseStorefrontSettingsRow(data);
       if (!parsed) {
-        setError("We couldn't read this Storefront's delivery and pickup settings.");
+        setError(storefrontSettingsReadError(null, data));
         return;
       }
       setDeliveryEnabled(parsed.deliveryEnabled);
@@ -178,9 +179,9 @@ export default function StorefrontManager({
       setSettingsLoaded(true);
     }
 
-    void loadSettings().catch(() => {
+    void loadSettings().catch((caught: unknown) => {
       if (!cancelled) {
-        setError("We couldn't load this Storefront's delivery and pickup settings.");
+        setError(storefrontSettingsReadError(null, null, caught));
       }
     });
     return () => {

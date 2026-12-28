@@ -9,6 +9,7 @@ import {
   parseNairaInputToKobo,
   parseOptionalHexColor,
   parseStorefrontSettingsRow,
+  storefrontSettingsReadError,
   publicSocialLinks,
   safeHttpUrl,
 } from "./storefrontConfiguration.ts";
@@ -105,6 +106,22 @@ test("parses only valid fulfillment settings rows", () => {
   assert.equal(parseStorefrontSettingsRow({ delivery_enabled: true, pickup_enabled: true, flat_delivery_fee_kobo: -1 }), null);
   assert.equal(parseStorefrontSettingsRow({ delivery_enabled: true, pickup_enabled: true, flat_delivery_fee_kobo: 0, free_delivery_threshold_kobo: 10.5 }), null);
   assert.equal(parseStorefrontSettingsRow(null), null);
+});
+
+test("reports the actual settings query failure instead of masking database errors", () => {
+  assert.equal(
+    storefrontSettingsReadError({ code: "42501", message: "permission denied for table storefront_settings" }, null),
+    "Storefront settings query failed [42501]: permission denied for table storefront_settings",
+  );
+});
+
+test("distinguishes missing onboarding settings from malformed and thrown responses", () => {
+  assert.match(storefrontSettingsReadError(null, null), /returned no row/);
+  assert.match(storefrontSettingsReadError(null, {}), /missing valid delivery and pickup fields/);
+  assert.equal(
+    storefrontSettingsReadError(null, null, new Error("network unavailable")),
+    "Storefront settings request failed: network unavailable",
+  );
 });
 
 test("merges social links without dropping existing custom keys", () => {

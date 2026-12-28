@@ -1,7 +1,7 @@
 # Zụta — Database Architecture
 
 > Architecture reference and approved database decisions
-> Status: Approved design, implemented incrementally by the immutable migrations recorded in `PROGRESS.md`; local history verified through Migration 0034
+> Status: Approved design, implemented incrementally by the immutable migrations recorded in `PROGRESS.md`; local history verified through Migration 0035
 > Database: Supabase PostgreSQL  
 > Runtime: Cloudflare Workers / Astro  
 > Currency default: Nigerian Naira (NGN)
@@ -1417,6 +1417,7 @@ Authoritative roles:
 - `get_storefront_variant_availability(variant_id)` is a restricted `SECURITY DEFINER` function (fixed `search_path`, `STABLE`, explicit public predicates) that validates active vendor, published storefront, public product, active non-deleted variation, and computes only `in_stock` and `purchasable` booleans from private inventory. It returns no row for non-public variants. Execute is granted only to `anon` and `authenticated`; the underlying inventory tables remain inaccessible to both.
 - `get_public_storefront_settings(slug)` is the restricted public settings projection. It returns only approved Storefront public fields, effective WhatsApp, and delivery/pickup configuration; it omits private settings, storage keys, low-stock thresholds, reservation settings, invoice terms, and notification preferences. Anonymous and authenticated callers cannot read raw `storefront_settings` or `vendor_profiles` rows.
 - Storefront delivery/pickup flags, flat fee, and optional free-delivery threshold are writable only through authenticated `update_storefront_settings(vendor_id, storefront_id, patch)`. The fixed-search-path security-definer RPC validates patch keys and values, locks and authorizes the exact Storefront, and rejects archived Storefronts. Anonymous callers cannot select raw `storefronts`; public identity, settings, and catalogue use only the curated RPCs.
+- Migration 0035 ensures every Storefront has its required `storefront_settings` row: it backfills only absent rows with database defaults without overwriting existing settings, and `create_vendor_account` now inserts the initial Storefront's settings row in the same onboarding transaction. Owner reads remain through the existing authenticated, Storefront-scoped RLS SELECT path; no schema usage or helper permission is granted to browser roles.
 - Hidden/archived products, draft products, unpublished storefronts, and suspended vendors are excluded by RLS, view/function predicates, and server validation.
 - A dedicated `storefront_payment_methods_public` view exposes only active customer-facing columns (`id`, `vendor_id`, `storefront_id`, `method_type`, `label`, `instructions`, `public_config`) for active Vendors with published Storefronts. `public_config` is projected to bank name/account name/account number for bank transfer and `{}` for other methods. The view is defined with a privileged owner and `security_invoker`/barrier protections as migrated; direct `anon` access to `vendor_payment_methods` is revoked. It never exposes `is_active`, `requires_confirmation`, `allow_unpaid_fulfillment`, or other internal controls.
 - Public availability and payment-method views/functions do not accept tenant or quantity filters from clients and are subject to edge rate limiting.
@@ -1468,7 +1469,7 @@ Explicit function-execute grant model:
 ### 7.1 Auth and Onboarding
 
 - `handle_new_user()` — auth trigger inserts `profiles`.
-- `create_vendor_account(...)` — creates `vendors`, `vendor_profiles`, `vendor_settings`, `storefronts` draft, and related defaults atomically; caller becomes `owner_user_id`.
+- `create_vendor_account(...)` — creates `vendors`, `vendor_profiles`, `vendor_settings`, a draft `storefronts` row, and its default `storefront_settings` row atomically; caller becomes `owner_user_id`. Migration 0035 closes an onboarding gap where a newly registered Vendor's first Storefront lacked this required settings row. Owner access remains implicit through the existing Storefront authorization helper; no RLS or membership bypass is added.
 - `update_vendor_profile(...)` / `update_vendor_settings(...)` — owner/admin permitted whitelisted field updates.
 - `transfer_vendor_ownership(vendor_id, new_owner_user_id, ...)` — authorized owner-only transaction; records audit; protects against unauthorized ownership changes.
 - `set_vendor_member_role(...)` / `remove_vendor_member(...)` — owner/admin staff management with role hierarchy and protections.

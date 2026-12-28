@@ -132,6 +132,23 @@ export function parseStorefrontSettingsRow(value: unknown): StorefrontFulfillmen
   };
 }
 
+export function storefrontSettingsReadError(
+  error: { code?: string; message?: string } | null,
+  data: unknown,
+  thrown?: unknown,
+): string {
+  if (error) {
+    const code = error.code ? ` [${error.code}]` : "";
+    const message = error.message?.trim() || "The database returned no error message.";
+    return `Storefront settings query failed${code}: ${message}`;
+  }
+  if (thrown instanceof Error) return `Storefront settings request failed: ${thrown.message}`;
+  if (data === null || data === undefined) {
+    return "Storefront settings query returned no row for this Storefront. Check that onboarding created the settings record and that this account has Storefront access.";
+  }
+  return "Storefront settings response is missing valid delivery and pickup fields.";
+}
+
 export function buildStorefrontSettingsPatch(
   form: StorefrontSettingsForm,
 ): ParseResult<StorefrontSettingsPatch> {
